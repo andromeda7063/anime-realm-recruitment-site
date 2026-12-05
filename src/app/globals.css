@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --paper: #f6efe2;
+  --ink: #1b2248;
+  --pink: #ff94de;
+  --pink-hover: #ff73d4;
+  --card-bg: rgba(255, 249, 238, 0.96);
+  --frame-ink: #1b2248;
+}
+
+[data-theme="night"] {
+  --paper: #090d1e;
+  --ink: #fff7e8;
+  --pink: #ff9ee5;
+  --pink-hover: #ff7ede;
+  --card-bg: rgba(15, 21, 44, 0.94);
+  --frame-ink: #070a16;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: auto; background-color: var(--paper); }
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  overflow-x: hidden;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-syne), sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+#sceneCanvas { touch-action: pan-y; }
+#scrollTrack { position: relative; width: 100%; height: 600vh; pointer-events: none; }
+.font-display { font-family: var(--font-display), sans-serif; letter-spacing: -0.025em; }
+.font-mono-tech { font-family: var(--font-mono), monospace; }
+.comic-frame { position: fixed; inset: 0; z-index: 2; pointer-events: none; box-shadow: inset 0 0 0 4px var(--frame-ink); transition: box-shadow 0.25s ease; }
+.manga-tag { background-color: var(--card-bg); color: var(--ink); border: 2.5px solid var(--ink); box-shadow: 4px 4px 0px var(--ink); transition: all 0.2s ease; }
+.manga-panel { background-color: var(--card-bg); color: var(--ink); border: 3px solid var(--ink); box-shadow: 7px 7px 0px var(--ink); }
+@keyframes floatPrompt { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
+.scroll-prompt-anim { animation: floatPrompt 1.8s ease-in-out infinite; }
