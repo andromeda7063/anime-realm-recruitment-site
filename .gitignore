@@ -1,6 +1,27 @@
+# Dependencies
 node_modules/
+
+# Next.js & static export outputs
 .next/
 out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment files (never commit secrets)
+.env
+.env.local
+.env.*.local
+
+# Deployment tool caches
+.vercel/
+.wrangler/
+
+# Tests & coverage
+coverage/
+
+# OS, editor & archive artifacts
 .DS_Store
+Thumbs.db
 *.log
 bun.lockb
+toon-japan-toyota-corolla-ae86.zip
