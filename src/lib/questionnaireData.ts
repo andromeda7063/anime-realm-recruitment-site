@@ -58,7 +58,7 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     title: 'Infinity Castle Entrance',
     shortTitle: 'Entrance',
     corridorName: 'NAKIME’S BIWA GATE',
-    subtitle: 'Anime Realm — Corps Tech Recruitment',
+    subtitle: 'Anime Realm - Corps Tech Recruitment',
     accentHex: '#d94832',
     motifLabel: 'ENTRY DOSSIER',
   },
@@ -106,7 +106,7 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     title: 'Learning and Collaboration',
     shortTitle: 'Collaboration',
     corridorName: 'UPPER KIZUKI CHAMBER',
-    subtitle: 'Hashira Training — how you learn, debug & grow',
+    subtitle: 'Hashira Training - how you learn, debug & grow',
     accentHex: '#e8b95a',
     motifLabel: 'BYOBU FOLIO',
   },
@@ -188,10 +188,10 @@ const RAW_STOPS: RawStopDef[] = [
     id: 'intro',
     kind: 'intro',
     sectionId: 'intro',
-    prompt: 'Anime Realm — Technical Team Recruitment',
+    prompt: 'Anime Realm - Technical Team Recruitment',
     weight: 1.05,
   },
-  // SECTION A — Personal Information (1–8)
+  // SECTION A - Personal Information (1–8)
   {
     id: 'fullName',
     kind: 'question',
@@ -301,7 +301,7 @@ const RAW_STOPS: RawStopDef[] = [
     jumpAfter: { id: 'jump-A-B', toSection: 'B', weight: 1.55 },
   },
 
-  // SECTION B — Technical Background (9–12)
+  // SECTION B - Technical Background (9–12)
   {
     id: 'domains',
     kind: 'question',
@@ -360,7 +360,7 @@ const RAW_STOPS: RawStopDef[] = [
     jumpAfter: { id: 'jump-B-C', toSection: 'C', weight: 1.55 },
   },
 
-  // SECTION C — Practical Problem-Solving (13–15)
+  // SECTION C - Practical Problem-Solving (13–15)
   {
     id: 'editorialDesign',
     kind: 'question',
@@ -404,7 +404,7 @@ const RAW_STOPS: RawStopDef[] = [
     jumpAfter: { id: 'jump-C-D', toSection: 'D', weight: 1.55 },
   },
 
-  // SECTION D — Learning and Collaboration (16–21)
+  // SECTION D - Learning and Collaboration (16–21)
   {
     id: 'aiUsage',
     kind: 'question',
@@ -486,7 +486,7 @@ const RAW_STOPS: RawStopDef[] = [
     jumpAfter: { id: 'jump-D-submit', toSection: 'submit', weight: 1.45 },
   },
 
-  // FINAL CHAMBER — Submit
+  // FINAL CHAMBER - Submit
   {
     id: 'submit',
     kind: 'submit',

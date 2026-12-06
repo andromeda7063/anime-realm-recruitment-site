@@ -1,14 +1,15 @@
 // Low-Poly Manga Demon Slayer Infinity Castle 3D Engine Module
 // Matches Sakura Street's camera-locked 45-degree halftone shaders, crisp ink EdgesGeometry,
-// and zero-shadow-map 60fps architecture — featuring:
+// and zero-shadow-map 60fps architecture - featuring:
 //   - Wing I (A): Vermilion Drum Bridge & Torii Gates
 //   - Wing II (B): "Take On Me" real-time rotoscope transition into the Movie's Architectural Sketch Map World
 //   - Wing III (C): Doma's Eternal Paradise Lotus Pond & Twin-Towered Temple
 //   - Wing IV (D): Gold-Leaf Byobu & Sakura Sanctuary Hall
 //   - Final Chamber (Submit): Akaza's Open-Air Battle Arena (Fire-Above / Glacial-Blue-Below + Compass Needle)
 
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CASTLE_STOPS, CASTLE_JUMPS, CASTLE_SECTIONS } from './questionnaireData';
-import { mergeStaticGroup } from './scenePerf';
+import { mergeStaticGroup, disposeSceneTree } from './scenePerf';
 
 export const CASTLE_FOG_HEX = 0x14080a;
 export const CASTLE_BG_HEX = 0x100608;
@@ -17,7 +18,6 @@ export const CASTLE_BASE_Y = -115;
 export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   const {
     halftoneGLSL,
-    commonVert,
     textHalftoneVert,
     textHalftoneFrag,
     makeSolidHalftoneMat,
@@ -36,6 +36,11 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         ? perfTier.maxAnisotropy
         : renderer.capabilities.getMaxAnisotropy();
 
+  let disposed = false;
+  function isDisposed() {
+    return disposed || Boolean(isDisposedRef && isDisposedRef.current);
+  }
+
   const castleRoot = new THREE.Group();
   castleRoot.visible = false;
   scene.add(castleRoot);
@@ -46,14 +51,64 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   descentShaftGroup.visible = false;
   scene.add(descentShaftGroup);
 
-  // Dynamic animated registries (skipped by mergeStaticGroup via userData.dynamic = true)
-  const swayingBanners = [];
-  const floatingLotuses = [];
+  // Dynamic animated registries & resource trackers
   const slidingPortalGates = [];
+  const atriumGlowMeshes = [];
+  const loadedCharTextures = new Set();
+  const proceduralTextures = [];
+  const sharedMaterials = [];
+  const texLoader = new THREE.TextureLoader();
+
   let akazaCompassRing = null;
+  let matAkazaCompass = null;
   let nakimeEyeUniform = null;
   let nakimeEyeOpen = 0;
   const nakimeWorldPos = new THREE.Vector3(8.5, -102.8, -66.0);
+  let kiriyaMesh = null;
+  let kiriyaReady = false;
+  const crowMeshes = [];
+  let crowReady = false;
+
+  function trackProcTex(tex) {
+    if (tex) proceduralTextures.push(tex);
+    return tex;
+  }
+
+  function trackMat(mat) {
+    if (mat) sharedMaterials.push(mat);
+    return mat;
+  }
+
+  function loadCharacterTex(baseName, onReady) {
+    if (isDisposed()) return;
+    const configureAndDeliver = (tex) => {
+      if (isDisposed()) {
+        tex.dispose();
+        return;
+      }
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = effectiveAniso;
+      loadedCharTextures.add(tex);
+      try {
+        renderer.initTexture(tex);
+      } catch {
+        // ignore pre-upload issues on headless/restricted contexts
+      }
+      onReady(tex);
+    };
+
+    texLoader.load(
+      `/characters/${baseName}.webp`,
+      configureAndDeliver,
+      undefined,
+      () => {
+        if (isDisposed()) return;
+        texLoader.load(`/characters/${baseName}.png`, configureAndDeliver);
+      }
+    );
+  }
 
   // Named realm groups for clean Biwa-style room scoping (eliminates cross-wing floating stairs & stray roofs!)
   const realmGroups = {
@@ -64,7 +119,20 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     submit: null,
     atrium: null,
   };
-  let visibleWingSet = new Set(['A', 'B', 'atrium']);
+  const builtWings = {
+    A: false,
+    B: false,
+    C: false,
+    D: false,
+    submit: false,
+    atrium: false,
+  };
+  const wingBuilders = {};
+  const pendingWings = ['B', 'C', 'D', 'submit'];
+  let wingQueueHandle = null;
+  let wingQueueIsRic = false;
+  let visibleWingSet = new Set(['A', 'atrium']);
+  let lastVisMask = -1;
 
   // ---------------------------------------------------------------------------
   // 1. SHARED UNIFORMS & "TAKE ON ME" ROTOSCOPE SKETCH TRANSITION SHADER
@@ -138,6 +206,22 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   let currentAkazaSplit = 0.0;
 
   const drawBufSize = new THREE.Vector2(1280, 720);
+  renderer.getDrawingBufferSize(drawBufSize);
+
+  const castleCommonVert = `
+    varying vec3 vWorldNormal;
+    varying vec2 vUv;
+    varying float vFogDepth;
+
+    void main() {
+      vUv = uv;
+      vec4 worldPos = modelMatrix * vec4(position, 1.0);
+      vWorldNormal = normalize(mat3(modelMatrix) * normal);
+      vec4 mvPos = viewMatrix * worldPos;
+      vFogDepth = -mvPos.z;
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `;
 
   const castleUniforms = {
     uLightDir: { value: new THREE.Vector3(0.32, 0.74, 0.45).normalize() },
@@ -224,7 +308,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = pos.xyww;
       }
     `,
     fragmentShader: `
@@ -294,15 +379,91 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       }
     `,
     side: THREE.BackSide,
+    depthTest: true,
     depthWrite: false,
     fog: false,
   });
 
   const castleSkyDome = new THREE.Mesh(new THREE.SphereGeometry(205, 32, 20), castleSkyMat);
-  castleSkyDome.renderOrder = -10;
+  castleSkyDome.renderOrder = 1;
   castleSkyDome.frustumCulled = false;
   castleSkyDome.userData.dynamic = true;
   castleRoot.add(castleSkyDome);
+
+  // Per-realm 45-degree screen-space halftone dissolve so wings gently materialize & dissolve
+  // instead of popping on/off in 1 frame (e.g. Akaza's pagodas behind Nakime's doors in Wing D).
+  const REALM_IDS = ['A', 'B', 'C', 'D', 'submit', 'atrium'];
+  const realmDissolveUniforms = {
+    A: { value: 0.0 },
+    B: { value: 1.0 },
+    C: { value: 1.0 },
+    D: { value: 1.0 },
+    submit: { value: 1.0 },
+    atrium: { value: 0.0 },
+  };
+  const realmFadeProgress = {
+    A: 1.0,
+    B: 0.0,
+    C: 0.0,
+    D: 0.0,
+    submit: 0.0,
+    atrium: 1.0,
+  };
+  const realmShadowMats = {};
+
+  const realmDissolveGLSL = `
+    uniform float uRealmDissolve;
+    void discardIfRealmDissolved() {
+      if (uRealmDissolve >= 0.995) discard;
+      if (uRealmDissolve > 0.004) {
+        vec2 sc = gl_FragCoord.xy / 5.8;
+        float c45 = 0.70710678;
+        vec2 rot = vec2(sc.x * c45 - sc.y * c45, sc.x * c45 + sc.y * c45);
+        float dist = length(fract(rot) - 0.5);
+        float radius = mix(0.82, 0.0, uRealmDissolve);
+        if (dist > radius) discard;
+      }
+    }
+  `;
+
+  function bindRealmDissolve(group, realmId) {
+    if (!group) return;
+    const realmU = realmDissolveUniforms[realmId];
+    if (!realmU) return;
+    const matCache = new Map();
+    group.traverse((obj) => {
+      if (!obj.material) return;
+      const remap = (mat) => {
+        if (!mat) return mat;
+        if (matCache.has(mat)) return matCache.get(mat);
+        if (mat.isShaderMaterial && mat.uniforms && 'uRealmDissolve' in mat.uniforms) {
+          const clone = mat.clone();
+          const sharedUniforms = {};
+          for (const key in mat.uniforms) {
+            sharedUniforms[key] = key === 'uRealmDissolve' ? realmU : mat.uniforms[key];
+          }
+          clone.uniforms = sharedUniforms;
+          trackMat(clone);
+          matCache.set(mat, clone);
+          return clone;
+        }
+        if (mat === contactShadowMat) {
+          const clone = mat.clone();
+          clone.opacity = 1.0 - realmU.value;
+          trackMat(clone);
+          realmShadowMats[realmId] = clone;
+          matCache.set(mat, clone);
+          return clone;
+        }
+        return mat;
+      };
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map(remap);
+      } else {
+        obj.material = remap(obj.material);
+      }
+    });
+  }
 
   // Architectural Shader (Halftone woodblock + Real-time "Take On Me" Sketch Map transform!)
   const castleArchFrag = `
@@ -325,42 +486,49 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     ${halftoneGLSL}
     ${sketchWipeGLSL}
+    ${realmDissolveGLSL}
 
     void main() {
+      discardIfRealmDissolved();
       vec3 N = normalize(vWorldNormal);
-      float NdotL = dot(N, normalize(uLightDir));
+      float NdotL = dot(N, uLightDir);
       float light = clamp(NdotL * 0.50 + 0.50, 0.0, 1.0);
 
-      vec3 litBase = uBaseColor * uAmbientTint;
-      float shadowAmt = smoothstep(0.76, 0.18, light);
-      float dotMask = screenHalftone(uDotScale, shadowAmt * 0.50);
+      vec3 col;
+      if (uSketchBlend >= 0.999) {
+        col = applyPencilSketch(vec3(0.0), light, vec2(1.0, 0.0));
+      } else {
+        vec3 litBase = uBaseColor * uAmbientTint;
+        float shadowAmt = smoothstep(0.76, 0.18, light);
+        float dotMask = screenHalftone(uDotScale, shadowAmt * 0.50);
 
-      vec3 darkTone = mix(litBase, uShadowTint, 0.82);
-      vec3 col = mix(litBase, darkTone, dotMask * 0.80);
+        vec3 darkTone = mix(litBase, uShadowTint, 0.82);
+        col = mix(litBase, darkTone, dotMask * 0.80);
 
-      if (light < 0.28) {
-        col = mix(col, uShadowTint, 0.52);
+        if (light < 0.28) {
+          col = mix(col, uShadowTint, 0.52);
+        }
+
+        if (uHatchMode > 0.5 && uHatchMode < 1.5) {
+          float vLine = abs(fract(vUv.x * uHatchScale) - 0.5);
+          col = mix(col, uInkColor, smoothstep(0.09, 0.03, vLine) * 0.52);
+        } else if (uHatchMode >= 1.5 && uHatchMode < 2.5) {
+          float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
+          col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.56);
+        } else if (uHatchMode >= 2.5) {
+          float vL = abs(fract(vUv.x * uHatchScale) - 0.5);
+          float hL = abs(fract(vUv.y * uHatchScale) - 0.5);
+          float grid = max(smoothstep(0.08, 0.03, vL), smoothstep(0.08, 0.03, hL));
+          col = mix(col, uInkColor, grid * 0.36);
+        }
+
+        float underRim = smoothstep(0.25, 0.95, abs(N.x) * 0.52 + max(0.0, -N.y) * 0.72 + max(0.0, N.y) * 0.38);
+        col += uRimColor * underRim * uWarmRim;
+
+        // Apply "Take On Me" rotoscope pencil-sketch transformation!
+        vec2 wipe = computeSketchWipe();
+        col = applyPencilSketch(col, light, wipe);
       }
-
-      if (uHatchMode > 0.5 && uHatchMode < 1.5) {
-        float vLine = abs(fract(vUv.x * uHatchScale) - 0.5);
-        col = mix(col, uInkColor, smoothstep(0.09, 0.03, vLine) * 0.52);
-      } else if (uHatchMode >= 1.5 && uHatchMode < 2.5) {
-        float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
-        col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.56);
-      } else if (uHatchMode >= 2.5) {
-        float vL = abs(fract(vUv.x * uHatchScale) - 0.5);
-        float hL = abs(fract(vUv.y * uHatchScale) - 0.5);
-        float grid = max(smoothstep(0.08, 0.03, vL), smoothstep(0.08, 0.03, hL));
-        col = mix(col, uInkColor, grid * 0.36);
-      }
-
-      float underRim = smoothstep(0.25, 0.95, abs(N.x) * 0.52 + max(0.0, -N.y) * 0.72 + max(0.0, N.y) * 0.38);
-      col += uRimColor * underRim * uWarmRim;
-
-      // Apply "Take On Me" rotoscope pencil-sketch transformation!
-      vec2 wipe = computeSketchWipe();
-      col = applyPencilSketch(col, light, wipe);
 
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -375,7 +543,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     warmRim = 0.85,
     rimColorHex = 0x3d190a
   ) {
-    return new THREE.ShaderMaterial({
+    const mat = new THREE.ShaderMaterial({
       uniforms: {
         uBaseColor: { value: new THREE.Color(baseHex) },
         uInkColor: castleUniforms.uInkColor,
@@ -392,10 +560,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         uSketchBlend: castleUniforms.uSketchBlend,
         uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
+        uRealmDissolve: { value: 0.0 },
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleArchFrag,
     });
+    if (hatchMode === 0) mat.userData.noUv = true;
+    return trackMat(mat);
   }
 
   // Sketch-Aware Textured Material (so Shoji, Tatami, Fusuma, Banners, & Lanterns ALSO rotoscope into ink sketches!)
@@ -403,17 +574,17 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     uniform sampler2D uMap;
     uniform vec3 uFogColor;
     uniform float uFogDensitySq;
-    uniform float uAlphaTest;
     uniform float uPreserveSketchTex;
 
     varying vec2 vUv;
     varying float vFogDepth;
 
     ${sketchWipeGLSL}
+    ${realmDissolveGLSL}
 
     void main() {
+      discardIfRealmDissolved();
       vec4 tex = texture2D(uMap, vUv);
-      if (tex.a < uAlphaTest) discard;
       vec3 col = tex.rgb;
 
       if (uPreserveSketchTex < 0.5) {
@@ -438,24 +609,94 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     }
   `;
 
-  function makeCastleTexturedMat(tex, { doubleSide = false, alphaTest = 0.0, preserveSketchTex = false } = {}) {
-    return new THREE.ShaderMaterial({
+  function makeCastleTexturedMat(tex, { doubleSide = false, preserveSketchTex = false } = {}) {
+    return trackMat(new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
-        uAlphaTest: { value: alphaTest },
         uPreserveSketchTex: { value: preserveSketchTex ? 1.0 : 0.0 },
         uSketchBlend: castleUniforms.uSketchBlend,
         uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
+        uRealmDissolve: { value: 0.0 },
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleTexturedFrag,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
-      transparent: alphaTest > 0,
-    });
+      transparent: false,
+    }));
   }
+
+  const bannerSwayVert = `
+    attribute vec3 aBannerPivot;
+    attribute vec3 aBannerForward;
+    attribute float aSwayPhase;
+    uniform float uTime;
+    varying vec2 vUv;
+    varying float vFogDepth;
+
+    void main() {
+      vUv = uv;
+      float theta = sin(uTime * 1.4 + aSwayPhase) * 0.065;
+      vec3 d = position - aBannerPivot;
+      float c = cos(theta);
+      float s = sin(theta);
+      vec3 swayedPos = aBannerPivot + vec3(d.x, d.y * c, d.z) + aBannerForward * (d.y * s);
+      vec4 mvPos = viewMatrix * modelMatrix * vec4(swayedPos, 1.0);
+      vFogDepth = -mvPos.z;
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `;
+
+  function makeBannerTexturedMat(tex) {
+    return trackMat(new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: tex },
+        uFogColor: castleUniforms.uFogColor,
+        uFogDensitySq: castleUniforms.uFogDensitySq,
+        uPreserveSketchTex: { value: 0.0 },
+        uSketchBlend: castleUniforms.uSketchBlend,
+        uResolution: castleUniforms.uResolution,
+        uTime: castleUniforms.uTime,
+        uRealmDissolve: { value: 0.0 },
+      },
+      vertexShader: bannerSwayVert,
+      fragmentShader: castleTexturedFrag,
+      side: THREE.DoubleSide,
+      transparent: false,
+    }));
+  }
+
+  const pendingCutoutFades = [];
+  function triggerCutoutFade(mat, duration = 0.75) {
+    const u = mat && mat.uniforms && mat.uniforms.uDissolve;
+    if (!u || mat.userData._fadeQueued) return;
+    mat.userData._fadeQueued = true;
+    u.value = 1.0;
+    pendingCutoutFades.push({ uniform: u, progress: 0.0, duration });
+  }
+
+  const cutoutDissolveGLSL = `
+    uniform float uDissolve;
+    uniform float uRealmDissolve;
+    float applyCutoutHalftoneDissolve(float alpha) {
+      float effD = max(uDissolve, uRealmDissolve);
+      if (effD >= 0.995) discard;
+      if (effD > 0.004) {
+        vec2 sc = gl_FragCoord.xy / 5.8;
+        float c45 = 0.70710678;
+        vec2 rot = vec2(sc.x * c45 - sc.y * c45, sc.x * c45 + sc.y * c45);
+        float dist = length(fract(rot) - 0.5);
+        float radius = mix(0.82, 0.0, effD);
+        float hMask = 1.0 - smoothstep(radius - 0.06, radius + 0.06, dist);
+        float fade = 1.0 - smoothstep(0.32, 1.0, effD);
+        alpha *= hMask * fade;
+        if (alpha < 0.02) discard;
+      }
+      return alpha;
+    }
+  `;
 
   // Warm Lantern-Lit Character Cutout Material (grades daylight anime PNGs into Wing I's amber/mahogany lighting + fog + sketch wipe)
   const castleCutoutFrag = `
@@ -469,6 +710,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     ${halftoneGLSL}
     ${sketchWipeGLSL}
+    ${cutoutDissolveGLSL}
 
     void main() {
       vec4 tex = texture2D(uMap, vUv);
@@ -509,7 +751,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-      gl_FragColor = vec4(col, tex.a);
+      gl_FragColor = vec4(col, applyCutoutHalftoneDissolve(tex.a));
     }
   `;
 
@@ -517,6 +759,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
+        uDissolve: { value: tex ? 0.0 : 1.0 },
+        uRealmDissolve: { value: 0.0 },
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
         uSide: { value: side },
@@ -524,7 +768,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleCutoutFrag,
       side: THREE.DoubleSide,
       transparent: true,
@@ -543,6 +787,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     ${halftoneGLSL}
     ${sketchWipeGLSL}
+    ${cutoutDissolveGLSL}
 
     void main() {
       float vis = smoothstep(0.84, 0.98, uSketchBlend);
@@ -575,7 +820,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       vec3 finalCol = mix(paperTint, uFogColor, clamp(fogFactor, 0.0, 1.0));
-      gl_FragColor = vec4(finalCol, tex.a * vis * bottomFade);
+      gl_FragColor = vec4(finalCol, applyCutoutHalftoneDissolve(tex.a * vis * bottomFade));
     }
   `;
 
@@ -583,32 +828,35 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
+        uDissolve: { value: tex ? 0.0 : 1.0 },
+        uRealmDissolve: { value: 0.0 },
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
         uSketchBlend: castleUniforms.uSketchBlend,
         uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleSketchCutoutFrag,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
       transparent: true,
     });
   }
 
-  // Midnight-Emerald Lotus Pond Cutout Material for Wing III (Doma's Sanctuary — Shinobu Kocho):
+  // Midnight-Emerald Lotus Pond Cutout Material for Wing III (Doma's Sanctuary - Shinobu Kocho):
   // grades bright anime colors into midnight indigo + bioluminescent emerald pond under-glow + golden pier lantern rim!
   const castleDomaCutoutFrag = `
     uniform sampler2D uMap;
     uniform vec3 uFogColor;
     uniform float uFogDensitySq;
     uniform float uSide;
+    uniform float uTime;
 
     varying vec2 vUv;
     varying float vFogDepth;
 
     ${halftoneGLSL}
-    ${sketchWipeGLSL}
+    ${cutoutDissolveGLSL}
 
     void main() {
       vec4 tex = texture2D(uMap, vUv);
@@ -644,7 +892,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       // 6. Wing III midnight-teal distance fog
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-      gl_FragColor = vec4(col, tex.a);
+      gl_FragColor = vec4(col, applyCutoutHalftoneDissolve(tex.a));
     }
   `;
 
@@ -652,14 +900,14 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
+        uDissolve: { value: tex ? 0.0 : 1.0 },
+        uRealmDissolve: { value: 0.0 },
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
         uSide: { value: side },
-        uSketchBlend: castleUniforms.uSketchBlend,
-        uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleDomaCutoutFrag,
       side: THREE.DoubleSide,
       transparent: true,
@@ -673,12 +921,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     uniform float uEyeOpen;
     uniform vec3 uFogColor;
     uniform float uFogDensitySq;
+    uniform float uTime;
 
     varying vec2 vUv;
     varying float vFogDepth;
 
     ${halftoneGLSL}
-    ${sketchWipeGLSL}
+    ${cutoutDissolveGLSL}
 
     void main() {
       vec4 tC = texture2D(uMapClosed, vUv);
@@ -719,7 +968,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       // 6. Wing IV distance fog
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-      gl_FragColor = vec4(col, a);
+      gl_FragColor = vec4(col, applyCutoutHalftoneDissolve(a));
     }
   `;
 
@@ -730,14 +979,14 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       uniforms: {
         uMapClosed: { value: texClosed },
         uMapOpen: { value: texOpen },
+        uDissolve: { value: texClosed || texOpen ? 0.0 : 1.0 },
+        uRealmDissolve: { value: 0.0 },
         uEyeOpen: eyeU,
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
-        uSketchBlend: castleUniforms.uSketchBlend,
-        uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleNakimeFrag,
       side: THREE.DoubleSide,
       transparent: true,
@@ -750,12 +999,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     uniform sampler2D uMap;
     uniform vec3 uFogColor;
     uniform float uFogDensitySq;
+    uniform float uTime;
 
     varying vec2 vUv;
     varying float vFogDepth;
 
     ${halftoneGLSL}
-    ${sketchWipeGLSL}
+    ${cutoutDissolveGLSL}
 
     void main() {
       vec4 tex = texture2D(uMap, vUv);
@@ -786,7 +1036,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       // 5. Final Arena distance fog
       float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
       col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-      gl_FragColor = vec4(col, tex.a);
+      gl_FragColor = vec4(col, applyCutoutHalftoneDissolve(tex.a));
     }
   `;
 
@@ -794,13 +1044,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
+        uDissolve: { value: tex ? 0.0 : 1.0 },
+        uRealmDissolve: { value: 0.0 },
         uFogColor: castleUniforms.uFogColor,
         uFogDensitySq: castleUniforms.uFogDensitySq,
-        uSketchBlend: castleUniforms.uSketchBlend,
-        uResolution: castleUniforms.uResolution,
         uTime: castleUniforms.uTime,
       },
-      vertexShader: commonVert,
+      vertexShader: castleCommonVert,
       fragmentShader: castleAkazaCutoutFrag,
       side: THREE.DoubleSide,
       transparent: true,
@@ -809,19 +1059,26 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
   function createContactShadowTex() {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = 64;
+    c.height = 64;
     const ctx = c.getContext('2d');
-    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+    const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
     grad.addColorStop(0.0, 'rgba(18, 6, 6, 0.64)');
     grad.addColorStop(0.55, 'rgba(20, 8, 8, 0.30)');
     grad.addColorStop(1.0, 'rgba(20, 8, 8, 0.0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(0, 0, 64, 64);
     const tex = new THREE.CanvasTexture(c);
     tex.needsUpdate = true;
-    return tex;
+    return trackProcTex(tex);
   }
+
+  const contactShadowTex = createContactShadowTex();
+  const contactShadowMat = trackMat(new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    depthWrite: false,
+  }));
 
   // Sketch-Aware Soft Additive Glow Material (cleanly fades out additive orange glow halos in Sketch Map World!)
   function makeCastleGlowMat(colorHex, maxAlpha = 0.36, keepInSketch = false) {
@@ -831,6 +1088,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         uMaxAlpha: { value: maxAlpha },
         uSketchBlend: castleUniforms.uSketchBlend,
         uKeepInSketch: { value: keepInSketch ? 1.0 : 0.0 },
+        uRealmDissolve: { value: 0.0 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -844,12 +1102,14 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         uniform float uMaxAlpha;
         uniform float uSketchBlend;
         uniform float uKeepInSketch;
+        ${realmDissolveGLSL}
         varying vec2 vUv;
         void main() {
+          discardIfRealmDissolved();
           vec2 p = (vUv - 0.5) * 2.0;
           float r = length(p);
           if (r > 1.0) discard;
-          float fade = mix(1.0 - uSketchBlend, 1.0, uKeepInSketch);
+          float fade = mix(1.0 - uSketchBlend, 1.0, uKeepInSketch) * (1.0 - uRealmDissolve);
           if (fade < 0.01) discard;
           float a = pow(1.0 - r, 2.2) * uMaxAlpha * fade;
           gl_FragColor = vec4(uColor, a);
@@ -884,9 +1144,67 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   const matAkazaTimber = makeCastleArchMat(0x281b18, 1, 16, 0.9, 0x1d406e);
   const matAkazaBlueTower = makeCastleArchMat(0x16263c, 2, 14, 1.15, 0x2268a8);
 
-  const castleInkEdgeMat = new THREE.LineBasicMaterial({ color: 0x090406 });
+  const castleInkEdgeMat = trackMat(new THREE.ShaderMaterial({
+    uniforms: {
+      uRealmDissolve: { value: 0.0 },
+    },
+    vertexShader: `
+      void main() {
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      ${realmDissolveGLSL}
+      void main() {
+        discardIfRealmDissolved();
+        gl_FragColor = vec4(0.0353, 0.0157, 0.0235, 1.0);
+      }
+    `,
+  }));
+
+  // Shared hoisted unit template geometries (never disposed by mergeStaticGroup thanks to sharedTemplateGuard!)
+  const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+  const UNIT_PLANE_GEO = new THREE.PlaneGeometry(1, 1);
+  const UNIT_EAVE_GEO = new THREE.CylinderGeometry(0.96 / Math.SQRT2, 1.24 / Math.SQRT2, 0.58, 4).rotateY(Math.PI / 4);
+  const UNIT_ROOF_GEO = new THREE.ConeGeometry(1.26 / Math.SQRT2, 2.4, 4).rotateY(Math.PI / 4);
+  const UNIT_SPIRE_GEO = new THREE.CylinderGeometry(0.06, 0.14, 1.5, 6);
+  const UNIT_ANDON_CAP_GEO = new THREE.ConeGeometry(0.68, 0.38, 4).rotateY(Math.PI / 4);
+  const UNIT_TORII_POST_GEO = new THREE.CylinderGeometry(0.24, 0.30, 1, 8);
+  const UNIT_TORII_BASE_GEO = new THREE.CylinderGeometry(0.42, 0.48, 0.65, 8);
+  const UNIT_GIBOSHI_GEO = new THREE.ConeGeometry(0.22, 0.34, 6);
+  const UNIT_STILT_GEO = new THREE.CylinderGeometry(0.11, 0.13, 2.4, 6);
+  const UNIT_LILY_PAD_GEO = new THREE.CylinderGeometry(0.95, 0.95, 0.05, 9, 1, false, 0.28, Math.PI * 1.84);
+  const LANTERN_CAP_GEO = new THREE.BoxGeometry(0.36, 0.08, 0.36);
+  const LANTERN_BASE_GEO = new THREE.BoxGeometry(0.32, 0.07, 0.32);
+  const LANTERN_BODY_GEO = new THREE.CylinderGeometry(0.18, 0.16, 0.52, 8);
+
+  const SHARED_UNIT_GEOS = [
+    UNIT_BOX_GEO,
+    UNIT_PLANE_GEO,
+    UNIT_EAVE_GEO,
+    UNIT_ROOF_GEO,
+    UNIT_SPIRE_GEO,
+    UNIT_ANDON_CAP_GEO,
+    UNIT_TORII_POST_GEO,
+    UNIT_TORII_BASE_GEO,
+    UNIT_GIBOSHI_GEO,
+    UNIT_STILT_GEO,
+    UNIT_LILY_PAD_GEO,
+    LANTERN_CAP_GEO,
+    LANTERN_BASE_GEO,
+    LANTERN_BODY_GEO,
+  ];
 
   const edgesCache = new WeakMap();
+  const cachedEdgeGeos = [];
+  const sharedTemplateGuard = new THREE.Group();
+  sharedTemplateGuard.userData.dynamic = true;
+  sharedTemplateGuard.visible = false;
+  for (let i = 0; i < SHARED_UNIT_GEOS.length; i++) {
+    sharedTemplateGuard.add(new THREE.Mesh(SHARED_UNIT_GEOS[i], matDarkWood));
+  }
+  let syncedEdgeCount = 0;
+
   function getCachedEdges(geo, angle = 24) {
     let byAngle = edgesCache.get(geo);
     if (!byAngle) {
@@ -897,8 +1215,19 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     if (!edges) {
       edges = new THREE.EdgesGeometry(geo, angle);
       byAngle.set(angle, edges);
+      cachedEdgeGeos.push(edges);
     }
     return edges;
+  }
+
+  function runSafeMerge(targetGroup, options) {
+    while (syncedEdgeCount < cachedEdgeGeos.length) {
+      sharedTemplateGuard.add(new THREE.LineSegments(cachedEdgeGeos[syncedEdgeCount++], castleInkEdgeMat));
+    }
+    targetGroup.add(sharedTemplateGuard);
+    const res = mergeStaticGroup(THREE, targetGroup, options);
+    targetGroup.remove(sharedTemplateGuard);
+    return res;
   }
 
   function addCastleEdges(mesh, angle = 24, mat = castleInkEdgeMat) {
@@ -997,11 +1326,19 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const shojiMats = [0, 1, 2, 3, 4].map((v) => {
-    const tex = createShojiTex(v);
-    tex.anisotropy = Math.min(tex.anisotropy || effectiveAniso, effectiveAniso);
-    return makeCastleTexturedMat(tex, { doubleSide: true, preserveSketchTex: v === 1 });
-  });
+  const shojiMats = [null, null, null, null, null];
+  function getShojiMat(variant = 0) {
+    const idx = variant % 5;
+    if (!shojiMats[idx]) {
+      const tex = trackProcTex(createShojiTex(idx));
+      tex.anisotropy = Math.min(tex.anisotropy || effectiveAniso, effectiveAniso);
+      shojiMats[idx] = makeCastleTexturedMat(tex, {
+        doubleSide: false,
+        preserveSketchTex: idx === 1,
+      });
+    }
+    return shojiMats[idx];
+  }
 
   function createTatamiTex() {
     return createCanvasTex(512, 512, (ctx, w, h) => {
@@ -1032,13 +1369,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const tatamiTex = createTatamiTex();
+  const tatamiTex = trackProcTex(createTatamiTex());
   tatamiTex.wrapS = THREE.RepeatWrapping;
   tatamiTex.wrapT = THREE.RepeatWrapping;
   tatamiTex.anisotropy = effectiveAniso;
   const matTatami = makeCastleTexturedMat(tatamiTex);
 
-  // Wing B Architectural Sketch-Map Walkway Texture (Black Ink Cartography on Cream Paper — Image 1!)
+  // Wing B Architectural Sketch-Map Walkway Texture (Black Ink Cartography on Cream Paper - Image 1!)
   function createSketchMapDeckTex() {
     return createCanvasTex(512, 512, (ctx, w, h) => {
       ctx.fillStyle = '#f5ede0';
@@ -1083,11 +1420,17 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const sketchDeckTex = createSketchMapDeckTex();
-  sketchDeckTex.wrapS = THREE.RepeatWrapping;
-  sketchDeckTex.wrapT = THREE.RepeatWrapping;
-  sketchDeckTex.anisotropy = effectiveAniso;
-  const matSketchDeck = makeCastleTexturedMat(sketchDeckTex, { preserveSketchTex: true });
+  let matSketchDeck = null;
+  function getMatSketchDeck() {
+    if (!matSketchDeck) {
+      const sketchDeckTex = trackProcTex(createSketchMapDeckTex());
+      sketchDeckTex.wrapS = THREE.RepeatWrapping;
+      sketchDeckTex.wrapT = THREE.RepeatWrapping;
+      sketchDeckTex.anisotropy = effectiveAniso;
+      matSketchDeck = makeCastleTexturedMat(sketchDeckTex, { preserveSketchTex: true });
+    }
+    return matSketchDeck;
+  }
 
   // Akaza's Charred Midnight Tatami Arena Floor Texture (so the electric-cyan Compass Needle pops!)
   function createAkazaFloorTex() {
@@ -1119,11 +1462,17 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const akazaFloorTex = createAkazaFloorTex();
-  akazaFloorTex.wrapS = THREE.RepeatWrapping;
-  akazaFloorTex.wrapT = THREE.RepeatWrapping;
-  akazaFloorTex.anisotropy = effectiveAniso;
-  const matAkazaFloor = makeCastleTexturedMat(akazaFloorTex);
+  let matAkazaFloor = null;
+  function getMatAkazaFloor() {
+    if (!matAkazaFloor) {
+      const akazaFloorTex = trackProcTex(createAkazaFloorTex());
+      akazaFloorTex.wrapS = THREE.RepeatWrapping;
+      akazaFloorTex.wrapT = THREE.RepeatWrapping;
+      akazaFloorTex.anisotropy = effectiveAniso;
+      matAkazaFloor = makeCastleTexturedMat(akazaFloorTex);
+    }
+    return matAkazaFloor;
+  }
 
   // Akaza's 12-Point Snowflake Compass Needle (破壊殺・羅針) Floor Mandala Texture!
   function createAkazaCompassTex() {
@@ -1186,16 +1535,21 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const akazaCompassTex = createAkazaCompassTex();
-  akazaCompassTex.anisotropy = effectiveAniso;
-  const matAkazaCompass = new THREE.MeshBasicMaterial({
-    map: akazaCompassTex,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  function getMatAkazaCompass() {
+    if (!matAkazaCompass) {
+      const akazaCompassTex = trackProcTex(createAkazaCompassTex());
+      akazaCompassTex.anisotropy = effectiveAniso;
+      matAkazaCompass = trackMat(new THREE.MeshBasicMaterial({
+        map: akazaCompassTex,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }));
+    }
+    return matAkazaCompass;
+  }
 
   // Painted Gold-Leaf Fusuma & Wave Byobu Murals (Wing IV)
   function createFusumaTex() {
@@ -1299,17 +1653,29 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
   }
 
-  const fusumaTex = createFusumaTex();
-  fusumaTex.anisotropy = effectiveAniso;
-  const matFusuma = makeCastleTexturedMat(fusumaTex, { doubleSide: true });
+  let matFusuma = null;
+  function getMatFusuma() {
+    if (!matFusuma) {
+      const fusumaTex = trackProcTex(createFusumaTex());
+      fusumaTex.anisotropy = effectiveAniso;
+      matFusuma = makeCastleTexturedMat(fusumaTex, { doubleSide: false });
+    }
+    return matFusuma;
+  }
 
-  const byobuWaveTex = createByobuWaveTex();
-  byobuWaveTex.anisotropy = effectiveAniso;
-  const matByobuWave = makeCastleTexturedMat(byobuWaveTex, { doubleSide: true });
+  let matByobuWave = null;
+  function getMatByobuWave() {
+    if (!matByobuWave) {
+      const byobuWaveTex = trackProcTex(createByobuWaveTex());
+      byobuWaveTex.anisotropy = effectiveAniso;
+      matByobuWave = makeCastleTexturedMat(byobuWaveTex, { doubleSide: false });
+    }
+    return matByobuWave;
+  }
 
   // Vertical Calligraphy Banner Textures
   function createBannerTex(kanji, style = 'washi') {
-    return createCanvasTex(128, 320, (ctx, w, h) => {
+    return trackProcTex(createCanvasTex(128, 320, (ctx, w, h) => {
       ctx.fillStyle =
         style === 'crimson' ? '#a82b20' : style === 'sakura' ? '#edd0d8' : '#f8ecd4';
       ctx.fillRect(0, 0, w, h);
@@ -1330,78 +1696,92 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       ctx.fillStyle = style === 'crimson' ? '#f4b459' : '#c83526';
       ctx.fillRect(w * 0.5 - 16, h - 48, 32, 26);
-    });
+    }));
   }
 
-  const matBannerWashi = makeCastleTexturedMat(createBannerTex('無限', 'washi'), { doubleSide: true });
-  const matBannerCrimson = makeCastleTexturedMat(createBannerTex('上弦', 'crimson'), { doubleSide: true });
-  const matBannerSakura = makeCastleTexturedMat(createBannerTex('鬼殺', 'sakura'), { doubleSide: true });
+  const matBannerWashi = makeBannerTexturedMat(createBannerTex('無限', 'washi'));
+  const matBannerCrimson = makeBannerTexturedMat(createBannerTex('上弦', 'crimson'));
+  let matBannerSakura = null;
+  function getMatBannerSakura() {
+    if (!matBannerSakura) {
+      matBannerSakura = makeBannerTexturedMat(createBannerTex('鬼殺', 'sakura'));
+    }
+    return matBannerSakura;
+  }
 
   // Doma's Bioluminescent Emerald Lotus Pond Water Shader (Image 3!)
-  const matLotusPondWater = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: castleUniforms.uTime,
-      uFogColor: castleUniforms.uFogColor,
-      uFogDensitySq: castleUniforms.uFogDensitySq,
-      uSketchBlend: castleUniforms.uSketchBlend,
-      uResolution: castleUniforms.uResolution,
-    },
-    vertexShader: commonVert,
-    fragmentShader: `
-      uniform vec3 uFogColor;
-      uniform float uFogDensitySq;
-      varying vec2 vUv;
-      varying float vFogDepth;
-      ${halftoneGLSL}
-      ${sketchWipeGLSL}
+  let matLotusPondWater = null;
+  function getMatLotusPondWater() {
+    if (!matLotusPondWater) {
+      matLotusPondWater = trackMat(new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: castleUniforms.uTime,
+          uFogColor: castleUniforms.uFogColor,
+          uFogDensitySq: castleUniforms.uFogDensitySq,
+          uSketchBlend: castleUniforms.uSketchBlend,
+          uResolution: castleUniforms.uResolution,
+          uRealmDissolve: { value: 0.0 },
+        },
+        vertexShader: castleCommonVert,
+        fragmentShader: `
+          uniform vec3 uFogColor;
+          uniform float uFogDensitySq;
+          varying vec2 vUv;
+          varying float vFogDepth;
+          ${halftoneGLSL}
+          ${sketchWipeGLSL}
+          ${realmDissolveGLSL}
 
-      void main() {
-        // Bioluminescent deep teal-emerald pond with animated glowing water ripples (Image 3!)
-        vec2 p = vUv * 24.0;
-        float w1 = sin(p.x * 1.3 + uTime * 0.85 + cos(p.y * 1.1 - uTime * 0.6));
-        float w2 = cos(p.y * 1.7 - uTime * 0.72 + sin(p.x * 0.9 + uTime * 0.5));
-        float ripple = clamp((w1 + w2) * 0.25 + 0.5, 0.0, 1.0);
+          void main() {
+            discardIfRealmDissolved();
+            // Bioluminescent deep teal-emerald pond with animated glowing water ripples (Image 3!)
+            vec2 p = vUv * 24.0;
+            float w1 = sin(p.x * 1.3 + uTime * 0.85 + cos(p.y * 1.1 - uTime * 0.6));
+            float w2 = cos(p.y * 1.7 - uTime * 0.72 + sin(p.x * 0.9 + uTime * 0.5));
+            float ripple = clamp((w1 + w2) * 0.25 + 0.5, 0.0, 1.0);
 
-        vec3 deepWater = vec3(0.025, 0.09, 0.13);
-        vec3 jadeWater = vec3(0.06, 0.34, 0.28);
-        vec3 brightEmerald = vec3(0.32, 0.86, 0.58);
+            vec3 deepWater = vec3(0.025, 0.09, 0.13);
+            vec3 jadeWater = vec3(0.06, 0.34, 0.28);
+            vec3 brightEmerald = vec3(0.32, 0.86, 0.58);
 
-        // Glowing emerald patches scattered beneath the surface
-        float patchMask = smoothstep(0.54, 0.88, ripple);
-        vec3 col = mix(deepWater, jadeWater, smoothstep(0.25, 0.75, ripple));
-        col = mix(col, brightEmerald, patchMask * 0.55);
+            // Glowing emerald patches scattered beneath the surface
+            float patchMask = smoothstep(0.54, 0.88, ripple);
+            vec3 col = mix(deepWater, jadeWater, smoothstep(0.25, 0.75, ripple));
+            col = mix(col, brightEmerald, patchMask * 0.55);
 
-        // Warm blazing golden-orange reflection corridor from Doma's central temple staircase ahead!
-        float centerLane = exp(-abs(vUv.x - 0.5) * 14.0);
-        float farReach = smoothstep(0.35, 0.95, vUv.y);
-        float reflShimmer = 0.65 + 0.35 * sin(vUv.y * 90.0 - uTime * 3.0);
-        col += vec3(0.95, 0.45, 0.14) * centerLane * farReach * reflShimmer * 0.52;
+            // Warm blazing golden-orange reflection corridor from Doma's central temple staircase ahead!
+            float centerLane = exp(-abs(vUv.x - 0.5) * 14.0);
+            float farReach = smoothstep(0.35, 0.95, vUv.y);
+            float reflShimmer = 0.65 + 0.35 * sin(vUv.y * 90.0 - uTime * 3.0);
+            col += vec3(0.95, 0.45, 0.14) * centerLane * farReach * reflShimmer * 0.52;
 
-        // Subtle 45-degree manga halftone water texture
-        float dots = screenHalftone(5.4, (1.0 - ripple) * 0.28);
-        col = mix(col, vec3(0.015, 0.04, 0.07), dots * 0.35);
+            // Subtle 45-degree manga halftone water texture
+            float dots = screenHalftone(5.4, (1.0 - ripple) * 0.28);
+            col = mix(col, vec3(0.015, 0.04, 0.07), dots * 0.35);
 
-        vec2 wipe = computeSketchWipe();
-        col = applyPencilSketch(col, 0.55 + ripple * 0.3, wipe);
+            vec2 wipe = computeSketchWipe();
+            col = applyPencilSketch(col, 0.55 + ripple * 0.3, wipe);
 
-        float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
-        col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
+            float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+            col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }));
+    }
+    return matLotusPondWater;
+  }
 
   // Glow & Lantern Materials
-  const matAmberGlow = makeCastleGlowMat(0xffa942, 0.42);
-  const matCrimsonGlow = makeCastleGlowMat(0xe84824, 0.38);
-  const matIceCyanGlow = makeCastleGlowMat(0x52c2ff, 0.46);
-  const matEmeraldGlow = makeCastleGlowMat(0x48e8a8, 0.36);
-  const matBlushGlow = makeCastleGlowMat(0xf4b2c6, 0.34);
-  const matSketchRoseGlow = makeCastleGlowMat(0xe85a70, 0.42, true); // Visible in Sketch Map World!
+  const matAmberGlow = trackMat(makeCastleGlowMat(0xffa942, 0.42));
+  const matCrimsonGlow = trackMat(makeCastleGlowMat(0xe84824, 0.38));
+  const matIceCyanGlow = trackMat(makeCastleGlowMat(0x52c2ff, 0.46));
+  const matEmeraldGlow = trackMat(makeCastleGlowMat(0x48e8a8, 0.36));
+  const matBlushGlow = trackMat(makeCastleGlowMat(0xf4b2c6, 0.34));
+  const matSketchRoseGlow = trackMat(makeCastleGlowMat(0xe85a70, 0.42, true)); // Visible in Sketch Map World!
 
   const matLanternCore = makeCastleArchMat(0xffdf8e, 0, 1, 1.3, 0x6b3a0c);
   const matCrimsonLanternCore = makeCastleArchMat(0xff6e48, 0, 1, 1.3, 0x6b1e0c);
-  const matIceLanternCore = makeCastleArchMat(0xa6e8ff, 0, 1, 1.3, 0x1a5c94);
 
   function makeScaledPlaneGeo(w, h, repX, repY) {
     const geo = new THREE.PlaneGeometry(w, h);
@@ -1413,87 +1793,78 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return geo;
   }
 
+  function makeScaledBox(w, h, d, mat, angle = 24) {
+    const mesh = addCastleEdges(new THREE.Mesh(UNIT_BOX_GEO, mat), angle);
+    mesh.scale.set(w, h, d);
+    return mesh;
+  }
+
+  function makeUnitPlane(w, h, mat) {
+    const mesh = new THREE.Mesh(UNIT_PLANE_GEO, mat);
+    mesh.scale.set(w, h, 1);
+    return mesh;
+  }
+
   // ---------------------------------------------------------------------------
   // 3. ARCHITECTURAL BUILDERS
   // ---------------------------------------------------------------------------
-  function makeLanternGeos() {
-    return {
-      cap: new THREE.BoxGeometry(0.36, 0.08, 0.36),
-      base: new THREE.BoxGeometry(0.32, 0.07, 0.32),
-      body: new THREE.CylinderGeometry(0.18, 0.16, 0.52, 8),
-      halo: new THREE.PlaneGeometry(2.5, 2.5),
-    };
-  }
-
-  function createCastleLantern(variant = 'amber', scale = 1.0, geos = null) {
-    const lg = geos || makeLanternGeos();
+  function createCastleLantern(variant = 'amber', scale = 1.0) {
     const g = new THREE.Group();
-    const cap = addCastleEdges(new THREE.Mesh(lg.cap, matEbonyRoof));
+    const cap = addCastleEdges(new THREE.Mesh(LANTERN_CAP_GEO, matEbonyRoof));
     cap.position.y = 0.29;
-    const base = addCastleEdges(new THREE.Mesh(lg.base, matEbonyRoof));
+    const base = addCastleEdges(new THREE.Mesh(LANTERN_BASE_GEO, matEbonyRoof));
     base.position.y = -0.29;
-    const coreMat =
-      variant === 'crimson'
-        ? matCrimsonLanternCore
-        : variant === 'ice'
-          ? matIceLanternCore
-          : matLanternCore;
-    const body = addCastleEdges(new THREE.Mesh(lg.body, coreMat), 28);
+    const coreMat = variant === 'crimson' ? matCrimsonLanternCore : matLanternCore;
+    const body = addCastleEdges(new THREE.Mesh(LANTERN_BODY_GEO, coreMat), 28);
     g.add(cap, base, body);
 
-    const haloMat =
-      variant === 'crimson'
-        ? matCrimsonGlow
-        : variant === 'ice'
-          ? matIceCyanGlow
-          : matAmberGlow;
-    const h1 = new THREE.Mesh(lg.halo, haloMat);
-    const h2 = new THREE.Mesh(lg.halo, haloMat);
+    const haloMat = variant === 'crimson' ? matCrimsonGlow : matAmberGlow;
+    const h1 = makeUnitPlane(2.5, 2.5, haloMat);
+    const h2 = makeUnitPlane(2.5, 2.5, haloMat);
     h2.rotation.y = Math.PI / 2;
     g.add(h1, h2);
     g.scale.setScalar(scale);
     return g;
   }
 
-  function createVermilionToriiGate(spanW = 8.8, height = 8.4, lanternGeos = null) {
+  function createVermilionToriiGate(spanW = 8.8, height = 8.4, withLanterns = true) {
     const g = new THREE.Group();
-    const postGeo = new THREE.CylinderGeometry(0.24, 0.30, height, 8);
-    const baseGeo = new THREE.CylinderGeometry(0.42, 0.48, 0.65, 8);
     [-spanW * 0.5, spanW * 0.5].forEach((px) => {
-      const post = addCastleEdges(new THREE.Mesh(postGeo, matCrimsonLacquer), 32);
+      const post = addCastleEdges(new THREE.Mesh(UNIT_TORII_POST_GEO, matCrimsonLacquer), 32);
+      post.scale.set(1, height, 1);
       post.position.set(px, height * 0.5, 0);
       g.add(post);
 
-      const pedestal = addCastleEdges(new THREE.Mesh(baseGeo, matEbonyRoof), 32);
+      const pedestal = addCastleEdges(new THREE.Mesh(UNIT_TORII_BASE_GEO, matEbonyRoof), 32);
       pedestal.position.set(px, 0.32, 0);
       g.add(pedestal);
     });
 
-    const nuki = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(spanW + 2.4, 0.34, 0.36), matCrimsonLacquer));
+    const nuki = makeScaledBox(spanW + 2.4, 0.34, 0.36, matCrimsonLacquer);
     nuki.position.set(0, height - 1.45, 0);
     g.add(nuki);
 
-    const kasagi = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(spanW + 3.2, 0.42, 0.62), matEbonyRoof));
+    const kasagi = makeScaledBox(spanW + 3.2, 0.42, 0.62, matEbonyRoof);
     kasagi.position.set(0, height + 0.08, 0);
     g.add(kasagi);
 
     [-1, 1].forEach((side) => {
-      const wingTip = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.32, 0.58), matEbonyRoof));
+      const wingTip = makeScaledBox(1.5, 0.32, 0.58, matEbonyRoof);
       wingTip.position.set(side * (spanW * 0.5 + 2.15), height + 0.34, 0);
       wingTip.rotation.z = side * 0.32;
       g.add(wingTip);
     });
 
-    const tablet = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 0.24), matEbonyRoof));
+    const tablet = makeScaledBox(1.1, 1.35, 0.24, matEbonyRoof);
     tablet.position.set(0, height - 0.68, 0);
     g.add(tablet);
-    const tabletTrim = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.08, 0.28), matGoldLeaf));
+    const tabletTrim = makeScaledBox(0.84, 1.08, 0.28, matGoldLeaf);
     tabletTrim.position.set(0, height - 0.68, 0);
     g.add(tabletTrim);
 
-    if (lanternGeos) {
+    if (withLanterns) {
       [-spanW * 0.28, spanW * 0.28].forEach((lx) => {
-        const lan = createCastleLantern('amber', 0.92, lanternGeos);
+        const lan = createCastleLantern('amber', 0.92);
         lan.position.set(lx, height - 2.15, 0);
         g.add(lan);
       });
@@ -1524,53 +1895,45 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       const fd = d * taper;
 
       const coreMat = withWashiGable && f === floors - 1 ? matWashiPlaster : woodMat;
-      const core = addCastleEdges(
-        new THREE.Mesh(new THREE.BoxGeometry(fw - 0.16, floorH - 0.12, fd - 0.16), coreMat)
-      );
+      const core = makeScaledBox(fw - 0.16, floorH - 0.12, fd - 0.16, coreMat);
       core.position.y = yBase + floorH * 0.5;
       g.add(core);
 
-      const sMat = shojiMats[shojiVariant % shojiMats.length];
+      const sMat = getShojiMat(shojiVariant);
       const shojiH = floorH * 0.72;
       const shojiW = fw * 0.80;
       const shojiD = fd * 0.80;
 
-      const shojiFrontGeo = new THREE.PlaneGeometry(shojiW, shojiH);
-      const shojiSideGeo = new THREE.PlaneGeometry(shojiD, shojiH);
-
-      const front = new THREE.Mesh(shojiFrontGeo, sMat);
+      const front = makeUnitPlane(shojiW, shojiH, sMat);
       front.position.set(0, yBase + floorH * 0.5, fd * 0.5 + 0.02);
-      const back = new THREE.Mesh(shojiFrontGeo, sMat);
+      const back = makeUnitPlane(shojiW, shojiH, sMat);
       back.position.set(0, yBase + floorH * 0.5, -fd * 0.5 - 0.02);
       back.rotation.y = Math.PI;
-      const left = new THREE.Mesh(shojiSideGeo, sMat);
+      const left = makeUnitPlane(shojiD, shojiH, sMat);
       left.position.set(-fw * 0.5 - 0.02, yBase + floorH * 0.5, 0);
       left.rotation.y = -Math.PI / 2;
-      const right = new THREE.Mesh(shojiSideGeo, sMat);
+      const right = makeUnitPlane(shojiD, shojiH, sMat);
       right.position.set(fw * 0.5 + 0.02, yBase + floorH * 0.5, 0);
       right.rotation.y = Math.PI / 2;
       g.add(front, back, left, right);
 
-      const deck = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(fw + 1.15, 0.24, fd + 1.15), trimMat));
+      const deck = makeScaledBox(fw + 1.15, 0.24, fd + 1.15, trimMat);
       deck.position.y = yBase + 0.12;
       g.add(deck);
 
-      const colGeo = new THREE.BoxGeometry(0.28, floorH, 0.28);
       [
         [-fw * 0.48, -fd * 0.48],
         [fw * 0.48, -fd * 0.48],
         [-fw * 0.48, fd * 0.48],
         [fw * 0.48, fd * 0.48],
       ].forEach(([cx, cz]) => {
-        const col = addCastleEdges(new THREE.Mesh(colGeo, matEbonyRoof));
+        const col = makeScaledBox(0.28, floorH, 0.28, matEbonyRoof);
         col.position.set(cx, yBase + floorH * 0.5, cz);
         g.add(col);
       });
 
       // Symmetrical rectangular Japanese overhanging eave skirt (rotateY baked BEFORE non-uniform scale -> ZERO shear!)
-      const eaveGeo = new THREE.CylinderGeometry(0.96 / Math.SQRT2, 1.24 / Math.SQRT2, 0.58, 4);
-      eaveGeo.rotateY(Math.PI / 4);
-      const eave = addCastleEdges(new THREE.Mesh(eaveGeo, roofMat));
+      const eave = addCastleEdges(new THREE.Mesh(UNIT_EAVE_GEO, roofMat));
       eave.scale.set(fw, 1, fd);
       eave.position.y = yBase + floorH - 0.06;
       g.add(eave);
@@ -1581,14 +1944,12 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       const taper = 1 - (floors - 1) * 0.085;
       const topW = w * taper;
       const topD = d * taper;
-      const roofGeo = new THREE.ConeGeometry(1.26 / Math.SQRT2, 2.4, 4);
-      roofGeo.rotateY(Math.PI / 4);
-      const roof = addCastleEdges(new THREE.Mesh(roofGeo, roofMat));
+      const roof = addCastleEdges(new THREE.Mesh(UNIT_ROOF_GEO, roofMat));
       roof.scale.set(topW, 1, topD);
       roof.position.y = topY + 1.2;
       g.add(roof);
 
-      const spire = addCastleEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 1.5, 6), matGoldLeaf), 30);
+      const spire = addCastleEdges(new THREE.Mesh(UNIT_SPIRE_GEO, matGoldLeaf), 30);
       spire.position.y = topY + 2.85;
       g.add(spire);
     }
@@ -1596,10 +1957,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     if (withGlow) {
       const gv = glowVariant || (shojiVariant === 3 ? 'ice' : shojiVariant === 4 ? 'crimson' : 'amber');
       const glowMat = gv === 'ice' ? matIceCyanGlow : gv === 'crimson' ? matCrimsonGlow : matAmberGlow;
-      const glow = new THREE.Mesh(
-        new THREE.PlaneGeometry(w * 2.1, floors * floorH * 1.35),
-        glowMat
-      );
+      const glow = makeUnitPlane(w * 2.1, floors * floorH * 1.35, glowMat);
       glow.position.set(0, floors * floorH * 0.5, d * 0.5 + 0.35);
       g.add(glow);
     }
@@ -1612,25 +1970,22 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const slopeAngle = Math.atan2(rise, length);
     const diagLen = Math.hypot(length, rise);
 
-    const stringerGeo = new THREE.BoxGeometry(0.22, 0.42, diagLen);
-    const railGeo = new THREE.BoxGeometry(0.16, 0.14, diagLen);
     [-width * 0.5, width * 0.5].forEach((sx) => {
-      const stringer = addCastleEdges(new THREE.Mesh(stringerGeo, matCedarBeam));
+      const stringer = makeScaledBox(0.22, 0.42, diagLen, matCedarBeam);
       stringer.position.set(sx, rise * 0.5, -length * 0.5);
       stringer.rotation.x = slopeAngle;
       g.add(stringer);
 
-      const rail = addCastleEdges(new THREE.Mesh(railGeo, railMat));
+      const rail = makeScaledBox(0.16, 0.14, diagLen, railMat);
       rail.position.set(sx, rise * 0.5 + 0.95, -length * 0.5);
       rail.rotation.x = slopeAngle;
       g.add(rail);
     });
 
     const treadDepth = length / steps;
-    const treadGeo = new THREE.BoxGeometry(width - 0.12, 0.18, treadDepth + 0.15);
     for (let i = 0; i < steps; i++) {
       const t = (i + 0.5) / steps;
-      const tread = addCastleEdges(new THREE.Mesh(treadGeo, matDarkWood));
+      const tread = makeScaledBox(width - 0.12, 0.18, treadDepth + 0.15, matDarkWood);
       tread.position.set(0, t * rise, -t * length);
       g.add(tread);
     }
@@ -1638,36 +1993,62 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return g;
   }
 
-  function createHangingBanner(worldPos, yaw, mat, w = 1.05, h = 2.6, wingTag = 'A') {
-    const g = new THREE.Group();
-    g.userData.dynamic = true;
-    g.position.copy(worldPos);
-    g.rotation.y = yaw;
+  const _tmpMat4 = new THREE.Matrix4();
+  const _tmpVecA = new THREE.Vector3();
+  const _tmpVecB = new THREE.Vector3();
 
-    const rod = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.12, 0.12), matGoldLeaf));
-    g.add(rod);
+  function addHangingBannerToWing(wingGroup, worldPos, yaw, mat, w = 1.05, h = 2.6) {
+    wingGroup.updateMatrixWorld(true);
+    const invWing = _tmpMat4.copy(wingGroup.matrixWorld).invert();
+    const localPivot = _tmpVecA.copy(worldPos).applyMatrix4(invWing);
+    const localForward = _tmpVecB
+      .set(Math.sin(yaw), 0, Math.cos(yaw))
+      .transformDirection(invWing)
+      .normalize();
 
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-    cloth.position.y = -h * 0.5 - 0.06;
-    g.add(cloth);
+    const rod = makeScaledBox(w + 0.35, 0.12, 0.12, matGoldLeaf);
+    rod.position.copy(worldPos);
+    rod.rotation.y = yaw;
+    rod.updateMatrixWorld(true);
+    wingGroup.attach(rod);
 
-    castleRoot.add(g);
-    swayingBanners.push({ group: g, wingTag, phase: Math.random() * Math.PI * 2 });
-    return g;
+    const clothGeo = new THREE.PlaneGeometry(w, h);
+    const vCount = clothGeo.attributes.position.count;
+    const pivotArr = new Float32Array(vCount * 3);
+    const fwdArr = new Float32Array(vCount * 3);
+    const phaseArr = new Float32Array(vCount);
+    const phase = Math.random() * Math.PI * 2;
+    for (let i = 0; i < vCount; i++) {
+      pivotArr[i * 3] = localPivot.x;
+      pivotArr[i * 3 + 1] = localPivot.y;
+      pivotArr[i * 3 + 2] = localPivot.z;
+      fwdArr[i * 3] = localForward.x;
+      fwdArr[i * 3 + 1] = localForward.y;
+      fwdArr[i * 3 + 2] = localForward.z;
+      phaseArr[i] = phase;
+    }
+    clothGeo.setAttribute('aBannerPivot', new THREE.BufferAttribute(pivotArr, 3));
+    clothGeo.setAttribute('aBannerForward', new THREE.BufferAttribute(fwdArr, 3));
+    clothGeo.setAttribute('aSwayPhase', new THREE.BufferAttribute(phaseArr, 1));
+
+    const cloth = new THREE.Mesh(clothGeo, mat);
+    cloth.position.set(worldPos.x, worldPos.y - h * 0.5 - 0.06, worldPos.z);
+    cloth.rotation.y = yaw;
+    cloth.updateMatrixWorld(true);
+    wingGroup.attach(cloth);
   }
 
   function createFloorAndon(scale = 1.0) {
     const g = new THREE.Group();
-    const base = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.76), matStoneLantern));
+    const base = makeScaledBox(0.76, 0.24, 0.76, matStoneLantern);
     base.position.y = 0.12;
-    const body = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.96, 0.56), matLanternCore));
+    const body = makeScaledBox(0.56, 0.96, 0.56, matLanternCore);
     body.position.y = 0.72;
-    const cap = addCastleEdges(new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.38, 4), matEbonyRoof));
-    cap.rotation.y = Math.PI / 4;
+    const cap = addCastleEdges(new THREE.Mesh(UNIT_ANDON_CAP_GEO, matEbonyRoof));
     cap.position.y = 1.38;
-    const halo = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), matAmberGlow);
+    const halo = makeUnitPlane(2.6, 2.6, matAmberGlow);
     halo.position.y = 0.75;
-    const halo2 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), matAmberGlow);
+    const halo2 = makeUnitPlane(2.6, 2.6, matAmberGlow);
     halo2.position.y = 0.75;
     halo2.rotation.y = Math.PI / 2;
     g.add(base, body, cap, halo, halo2);
@@ -1675,8 +2056,9 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return g;
   }
 
-  // Dynamic Twin-Leaf Sliding Japanese Fusuma/Shoji Portal Gate (smoothly slides open as camera approaches!)
+  // Dynamic Twin-Leaf Sliding Japanese Fusuma/Shoji Portal Gate (static frame merges into wingGroup; moving leaves merged individually!)
   function createSlidingPortalGate(
+    wingGroup,
     worldPos,
     yaw,
     {
@@ -1684,78 +2066,76 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       height = 7.8,
       frameMat = matDarkWood,
       lintelMat = matCrimsonLacquer,
-      doorFaceMat = shojiMats[0],
+      doorFaceMat = getShojiMat(0),
       seamGlowMat = matAmberGlow,
       openDist = 25,
       fullOpenDist = 11,
       wingTags = ['A'],
     } = {}
   ) {
+    // Ornate outer timber portal frame + overhead sliding rail track -> merged into parent wing static group!
+    const frameGroup = new THREE.Group();
+    frameGroup.position.copy(worldPos);
+    frameGroup.rotation.y = yaw;
+
+    const pillarW = 0.52;
+    [-width * 0.54, width * 0.54].forEach((px) => {
+      const p = makeScaledBox(pillarW, height + 0.5, 0.62, frameMat);
+      p.position.set(px, height * 0.5, 0);
+      frameGroup.add(p);
+    });
+
+    const lintel = makeScaledBox(width + 2.8, 0.62, 0.82, lintelMat);
+    lintel.position.set(0, height + 0.3, 0);
+    frameGroup.add(lintel);
+
+    const eaveCap = makeScaledBox(width + 3.6, 0.28, 1.15, matEbonyRoof);
+    eaveCap.position.set(0, height + 0.72, 0);
+    frameGroup.add(eaveCap);
+
+    // Subtle extended wooden upper rail bar showing where the doors slide into
+    const slideTrack = makeScaledBox(width * 2.15, 0.22, 0.24, matDarkWood);
+    slideTrack.position.set(0, height - 0.05, 0);
+    frameGroup.add(slideTrack);
+
+    frameGroup.updateMatrixWorld(true);
+    wingGroup.updateMatrixWorld(true);
+    wingGroup.attach(frameGroup);
+
+    // Dynamic moving door leaves & seam glow
     const gateGroup = new THREE.Group();
     gateGroup.userData.dynamic = true;
     gateGroup.position.copy(worldPos);
     gateGroup.rotation.y = yaw;
 
-    // Ornate outer timber portal frame + overhead sliding rail track
-    const pillarW = 0.52;
-    const pillarGeo = new THREE.BoxGeometry(pillarW, height + 0.5, 0.62);
-    [-width * 0.54, width * 0.54].forEach((px) => {
-      const p = addCastleEdges(new THREE.Mesh(pillarGeo, frameMat));
-      p.position.set(px, height * 0.5, 0);
-      gateGroup.add(p);
-    });
-
-    const lintel = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width + 2.8, 0.62, 0.82), lintelMat)
-    );
-    lintel.position.set(0, height + 0.3, 0);
-    gateGroup.add(lintel);
-
-    const eaveCap = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width + 3.6, 0.28, 1.15), matEbonyRoof)
-    );
-    eaveCap.position.set(0, height + 0.72, 0);
-    gateGroup.add(eaveCap);
-
-    // Subtle extended wooden upper rail bar showing where the doors slide into
-    const slideTrack = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width * 2.15, 0.22, 0.24), matDarkWood)
-    );
-    slideTrack.position.set(0, height - 0.05, 0);
-    gateGroup.add(slideTrack);
-
     const doorW = width * 0.505;
     const doorH = height - 0.16;
-    const doorGeo = new THREE.BoxGeometry(doorW, doorH, 0.18);
-    const faceGeo = new THREE.PlaneGeometry(doorW - 0.28, doorH - 0.36);
 
-    function makeLeaf() {
+    function makeLeaf(pullOffsetX) {
       const leaf = new THREE.Group();
-      const body = addCastleEdges(new THREE.Mesh(doorGeo, frameMat));
-      const fFront = new THREE.Mesh(faceGeo, doorFaceMat);
+      const body = makeScaledBox(doorW, doorH, 0.18, frameMat);
+      const fFront = makeUnitPlane(doorW - 0.28, doorH - 0.36, doorFaceMat);
       fFront.position.z = 0.10;
-      const fBack = new THREE.Mesh(faceGeo, doorFaceMat);
+      const fBack = makeUnitPlane(doorW - 0.28, doorH - 0.36, doorFaceMat);
       fBack.position.z = -0.10;
       fBack.rotation.y = Math.PI;
-      // Lacquer hikite (traditional recessed door pull)
-      const pull = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.24), matGoldLeaf));
-      pull.position.set(0, -0.35, 0);
+      const pull = makeScaledBox(0.18, 0.42, 0.24, matGoldLeaf);
+      pull.position.set(pullOffsetX, -0.35, 0);
       leaf.add(body, fFront, fBack, pull);
+      runSafeMerge(leaf);
       return leaf;
     }
 
-    const leftDoor = makeLeaf();
-    leftDoor.children[3].position.x = doorW * 0.36; // pull near center seam
+    const leftDoor = makeLeaf(doorW * 0.36);
     leftDoor.position.set(-doorW * 0.5, doorH * 0.5, 0);
     gateGroup.add(leftDoor);
 
-    const rightDoor = makeLeaf();
-    rightDoor.children[3].position.x = -doorW * 0.36;
+    const rightDoor = makeLeaf(-doorW * 0.36);
     rightDoor.position.set(doorW * 0.5, doorH * 0.5, 0);
     gateGroup.add(rightDoor);
 
     // Glowing vertical Biwa light seam between the closed leaves
-    const seamGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, doorH * 1.05), seamGlowMat);
+    const seamGlow = makeUnitPlane(1.6, doorH * 1.05, seamGlowMat);
     seamGlow.position.set(0, doorH * 0.5, 0.16);
     gateGroup.add(seamGlow);
 
@@ -1776,30 +2156,216 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     return gateGroup;
   }
 
-  // Low-Poly Glowing Lotus Flower (Doma's Pond!)
-  function createLotusBlossom(scale = 1.0, pink = true) {
-    const g = new THREE.Group();
-    const petalGeo = new THREE.ConeGeometry(0.24, 0.44, 4);
-    const petalMat = pink ? matLotusPink : matLotusCream;
+  // GPU-Animated Instanced Lotus Blossoms (238 DCs -> 4 DCs, 0 CPU matrix updates/frame!)
+  function createInstancedLotuses(wingGroup, lotusSpecs) {
+    if (!lotusSpecs || lotusSpecs.length === 0) return;
+
+    const pinkSpecs = [];
+    const creamSpecs = [];
+    for (let i = 0; i < lotusSpecs.length; i++) {
+      if (lotusSpecs[i].pink) pinkSpecs.push(lotusSpecs[i]);
+      else creamSpecs.push(lotusSpecs[i]);
+    }
+
+    const lotusInstVert = `
+      attribute float aLotusPhase;
+      uniform float uTime;
+
+      varying vec3 vWorldNormal;
+      varying vec2 vUv;
+      varying float vFogDepth;
+
+      void main() {
+        vUv = uv;
+        float spin = aLotusPhase + uTime * 0.08;
+        float cs = cos(spin);
+        float sn = sin(spin);
+        vec3 spunPos = vec3(
+          position.x * cs + position.z * sn,
+          position.y,
+          -position.x * sn + position.z * cs
+        );
+        vec3 spunNormal = vec3(
+          normal.x * cs + normal.z * sn,
+          normal.y,
+          -normal.x * sn + normal.z * cs
+        );
+        vec4 instPos = instanceMatrix * vec4(spunPos, 1.0);
+        instPos.y += sin(uTime * 1.3 + aLotusPhase) * 0.045;
+        vec4 worldPos = modelMatrix * instPos;
+        vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * spunNormal);
+        vec4 mvPos = viewMatrix * worldPos;
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+
+    function makeInstancedLotusArchMat(baseHex, warmRim, rimColorHex) {
+      const m = new THREE.ShaderMaterial({
+        uniforms: {
+          uBaseColor: { value: new THREE.Color(baseHex) },
+          uInkColor: castleUniforms.uInkColor,
+          uAmbientTint: castleUniforms.uAmbientTint,
+          uShadowTint: castleUniforms.uShadowTint,
+          uLightDir: castleUniforms.uLightDir,
+          uFogColor: castleUniforms.uFogColor,
+          uFogDensitySq: castleUniforms.uFogDensitySq,
+          uHatchMode: { value: 0 },
+          uHatchScale: { value: 1 },
+          uDotScale: { value: 5.0 },
+          uWarmRim: { value: warmRim },
+          uRimColor: { value: new THREE.Color(rimColorHex) },
+          uSketchBlend: castleUniforms.uSketchBlend,
+          uResolution: castleUniforms.uResolution,
+          uTime: castleUniforms.uTime,
+          uRealmDissolve: { value: 0.0 },
+        },
+        vertexShader: lotusInstVert,
+        fragmentShader: castleArchFrag,
+      });
+      m.userData.noUv = true;
+      return trackMat(m);
+    }
+
+    // Merge 6 petals into 1 geometry
+    const petalParts = [];
+    const _m = new THREE.Matrix4();
+    const _q = new THREE.Quaternion();
+    const _e = new THREE.Euler();
+    const _p = new THREE.Vector3();
+    const _s = new THREE.Vector3(1, 1, 1);
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2;
-      const p = addCastleEdges(new THREE.Mesh(petalGeo, petalMat), 32);
-      p.position.set(Math.cos(ang) * 0.22, 0.14, Math.sin(ang) * 0.22);
-      p.rotation.z = -Math.cos(ang) * 0.65;
-      p.rotation.x = Math.sin(ang) * 0.65;
-      g.add(p);
+      const raw = new THREE.ConeGeometry(0.24, 0.44, 4);
+      const part = raw.index ? raw.toNonIndexed() : raw.clone();
+      raw.dispose();
+      _p.set(Math.cos(ang) * 0.22, 0.14, Math.sin(ang) * 0.22);
+      _e.set(Math.sin(ang) * 0.65, 0, -Math.cos(ang) * 0.65);
+      _q.setFromEuler(_e);
+      _m.compose(_p, _q, _s);
+      part.applyMatrix4(_m);
+      petalParts.push(part);
     }
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), matLanternCore);
-    core.position.y = 0.18;
-    g.add(core);
+    const mergedPetalGeo = mergeGeometries(petalParts, false);
+    for (let i = 0; i < petalParts.length; i++) petalParts[i].dispose();
 
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), pink ? matBlushGlow : matEmeraldGlow);
-    glow.rotation.x = -Math.PI / 2;
-    glow.position.y = 0.04;
-    g.add(glow);
+    function buildPetalInstancedMesh(specs, baseHex, warmRim, rimColorHex) {
+      if (specs.length === 0) return null;
+      const geo = mergedPetalGeo.clone();
+      const phases = new Float32Array(specs.length);
+      for (let i = 0; i < specs.length; i++) phases[i] = specs[i].phase;
+      geo.setAttribute('aLotusPhase', new THREE.InstancedBufferAttribute(phases, 1));
+      const mesh = new THREE.InstancedMesh(
+        geo,
+        makeInstancedLotusArchMat(baseHex, warmRim, rimColorHex),
+        specs.length
+      );
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < specs.length; i++) {
+        dummy.position.set(specs[i].x, specs[i].y, specs[i].z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(specs[i].scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.frustumCulled = false;
+      wingGroup.add(mesh);
+      return mesh;
+    }
 
-    g.scale.setScalar(scale);
-    return g;
+    buildPetalInstancedMesh(pinkSpecs, 0xf6b8cc, 1.1, 0x5c2238);
+    buildPetalInstancedMesh(creamSpecs, 0xfff4e0, 1.0, 0x4a3820);
+    mergedPetalGeo.dispose();
+
+    // Shared phase array for all lotuses (cores + glows)
+    const allPhases = new Float32Array(lotusSpecs.length);
+    const glowColors = new Float32Array(lotusSpecs.length * 4);
+    const dummy = new THREE.Object3D();
+
+    const coreGeo = new THREE.OctahedronGeometry(0.16, 0).translate(0, 0.18, 0);
+    const glowGeo = new THREE.PlaneGeometry(1.9, 1.9).rotateX(-Math.PI / 2).translate(0, 0.04, 0);
+
+    for (let i = 0; i < lotusSpecs.length; i++) {
+      const sp = lotusSpecs[i];
+      allPhases[i] = sp.phase;
+      if (sp.pink) {
+        // Blush glow: 0xf4b2c6, alpha 0.34
+        glowColors[i * 4] = 0xf4 / 255;
+        glowColors[i * 4 + 1] = 0xb2 / 255;
+        glowColors[i * 4 + 2] = 0xc6 / 255;
+        glowColors[i * 4 + 3] = 0.34;
+      } else {
+        // Emerald glow: 0x48e8a8, alpha 0.36
+        glowColors[i * 4] = 0x48 / 255;
+        glowColors[i * 4 + 1] = 0xe8 / 255;
+        glowColors[i * 4 + 2] = 0xa8 / 255;
+        glowColors[i * 4 + 3] = 0.36;
+      }
+    }
+
+    coreGeo.setAttribute('aLotusPhase', new THREE.InstancedBufferAttribute(allPhases, 1));
+    const coreMesh = new THREE.InstancedMesh(
+      coreGeo,
+      makeInstancedLotusArchMat(0xffdf8e, 1.3, 0x6b3a0c),
+      lotusSpecs.length
+    );
+
+    glowGeo.setAttribute('aLotusPhase', new THREE.InstancedBufferAttribute(allPhases, 1));
+    glowGeo.setAttribute('aGlowColor', new THREE.InstancedBufferAttribute(glowColors, 4));
+    const glowMat = trackMat(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: castleUniforms.uTime,
+        uSketchBlend: castleUniforms.uSketchBlend,
+      },
+      vertexShader: `
+        attribute float aLotusPhase;
+        attribute vec4 aGlowColor;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec4 vGlowColor;
+        void main() {
+          vUv = uv;
+          vGlowColor = aGlowColor;
+          vec4 instPos = instanceMatrix * vec4(position, 1.0);
+          instPos.y += sin(uTime * 1.3 + aLotusPhase) * 0.045;
+          gl_Position = projectionMatrix * modelViewMatrix * instPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uSketchBlend;
+        varying vec2 vUv;
+        varying vec4 vGlowColor;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float fade = 1.0 - uSketchBlend;
+          if (fade < 0.01) discard;
+          float a = pow(1.0 - r, 2.2) * vGlowColor.a * fade;
+          gl_FragColor = vec4(vGlowColor.rgb, a);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }));
+    const glowMesh = new THREE.InstancedMesh(glowGeo, glowMat, lotusSpecs.length);
+
+    for (let i = 0; i < lotusSpecs.length; i++) {
+      dummy.position.set(lotusSpecs[i].x, lotusSpecs[i].y, lotusSpecs[i].z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(lotusSpecs[i].scale);
+      dummy.updateMatrix();
+      coreMesh.setMatrixAt(i, dummy.matrix);
+      glowMesh.setMatrixAt(i, dummy.matrix);
+    }
+    coreMesh.instanceMatrix.needsUpdate = true;
+    glowMesh.instanceMatrix.needsUpdate = true;
+    coreMesh.frustumCulled = false;
+    glowMesh.frustumCulled = false;
+    wingGroup.add(coreMesh, glowMesh);
   }
 
   // ---------------------------------------------------------------------------
@@ -1816,18 +2382,18 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   const rimThick = 0.52;
   const rimSpan = 6.2;
   const rimH = 0.16;
-  const rimNorth = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(rimSpan + rimThick, rimH, rimThick), matDarkWood));
+  const rimNorth = makeScaledBox(rimSpan + rimThick, rimH, rimThick, matDarkWood);
   rimNorth.position.set(0, 0.06, -rimSpan * 0.5);
-  const rimSouth = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(rimSpan + rimThick, rimH, rimThick), matDarkWood));
+  const rimSouth = makeScaledBox(rimSpan + rimThick, rimH, rimThick, matDarkWood);
   rimSouth.position.set(0, 0.06, rimSpan * 0.5);
-  const rimWest = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, rimSpan), matDarkWood));
+  const rimWest = makeScaledBox(rimThick, rimH, rimSpan, matDarkWood);
   rimWest.position.set(-rimSpan * 0.5, 0.06, 0);
-  const rimEast = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, rimSpan), matDarkWood));
+  const rimEast = makeScaledBox(rimThick, rimH, rimSpan, matDarkWood);
   rimEast.position.set(rimSpan * 0.5, 0.06, 0);
   trapdoorGroup.add(rimNorth, rimSouth, rimWest, rimEast);
 
   // Deep glowing abyss well plane sitting cleanly over the asphalt inside the frame!
-  const trapdoorVoidMat = new THREE.ShaderMaterial({
+  const trapdoorVoidMat = trackMat(new THREE.ShaderMaterial({
     uniforms: {
       uTime: castleUniforms.uTime,
     },
@@ -1857,8 +2423,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-  });
-  const trapdoorVoid = new THREE.Mesh(new THREE.PlaneGeometry(rimSpan - 0.35, rimSpan - 0.35), trapdoorVoidMat);
+  }));
+  const trapdoorVoid = makeUnitPlane(rimSpan - 0.35, rimSpan - 0.35, trapdoorVoidMat);
   trapdoorVoid.rotation.x = -Math.PI / 2;
   trapdoorVoid.position.y = 0.02;
   trapdoorGroup.add(trapdoorVoid);
@@ -1866,13 +2432,11 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   // Twin-leaf wooden sliding shoji trapdoor panels that slide apart left & right!
   const tdLeafW = (rimSpan - 0.4) * 0.5;
   const tdLeafD = rimSpan - 0.4;
-  const tdLeafGeo = new THREE.BoxGeometry(tdLeafW, 0.10, tdLeafD);
-  const tdFaceGeo = new THREE.PlaneGeometry(tdLeafW - 0.16, tdLeafD - 0.16);
 
   function makeTrapdoorLeaf() {
     const leaf = new THREE.Group();
-    const base = addCastleEdges(new THREE.Mesh(tdLeafGeo, matDarkWood));
-    const face = new THREE.Mesh(tdFaceGeo, shojiMats[0]);
+    const base = makeScaledBox(tdLeafW, 0.10, tdLeafD, matDarkWood);
+    const face = makeUnitPlane(tdLeafW - 0.16, tdLeafD - 0.16, getShojiMat(0));
     face.rotation.x = -Math.PI / 2;
     face.position.y = 0.056;
     leaf.add(base, face);
@@ -1886,13 +2450,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   trapdoorGroup.add(trapdoorLeft, trapdoorRight);
 
   // Expanding golden Biwa shockwave ring on the street surface
-  const trapdoorWaveMat = new THREE.MeshBasicMaterial({
+  const trapdoorWaveMat = trackMat(new THREE.MeshBasicMaterial({
     color: 0xffb84d,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
-  });
+  }));
   const trapdoorWave = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.25, 4), trapdoorWaveMat);
   trapdoorWave.rotation.x = -Math.PI / 2;
   trapdoorWave.rotation.z = Math.PI / 4;
@@ -1900,7 +2464,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   trapdoorGroup.add(trapdoorWave);
 
   // Secondary staggered Biwa resonance ring (second pluck echo as doors part!)
-  const trapdoorWave2Mat = trapdoorWaveMat.clone();
+  const trapdoorWave2Mat = trackMat(trapdoorWaveMat.clone());
   trapdoorWave2Mat.color.setHex(0xd94832);
   const trapdoorWave2 = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.3, 4), trapdoorWave2Mat);
   trapdoorWave2.rotation.x = -Math.PI / 2;
@@ -1908,7 +2472,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   trapdoorWave2.position.y = 0.045;
   trapdoorGroup.add(trapdoorWave2);
 
-  const trapdoorGlow = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), matAmberGlow);
+  const trapdoorGlow = makeUnitPlane(11.5, 11.5, matAmberGlow);
   trapdoorGlow.rotation.x = -Math.PI / 2;
   trapdoorGlow.position.y = 0.08;
   trapdoorGroup.add(trapdoorGlow);
@@ -1916,11 +2480,10 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   descentShaftGroup.add(trapdoorGroup);
 
   const shaftRadius = 6.8;
-  const shaftPanelGeo = new THREE.PlaneGeometry(11.4, 5.4);
-  const shaftBalconyGeo = new THREE.BoxGeometry(12.2, 0.45, 1.4);
-  const shaftBeamGeo = new THREE.BoxGeometry(13.6, 0.35, 0.45);
 
-  for (let sy = -5; sy >= -111; sy -= 7.2) {
+  // Stop shaft rings above y = -101 so the lower shoji walls pass cleanly above the camera
+  // before descent ends at y = -113.15 (zero sudden wall pop-out on handoff).
+  for (let sy = -5; sy >= -101; sy -= 7.2) {
     const ringIdx = Math.abs(Math.round(sy / 7.2));
     for (let side = 0; side < 4; side++) {
       // Leave the -Z face (side === 2) OPEN at the bottom of the shaft (sy <= -96) so the shaft
@@ -1936,13 +2499,14 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       );
       panelGroup.rotation.y = angle + Math.PI;
 
-      const sPanel = new THREE.Mesh(
-        shaftPanelGeo,
-        shojiMats[(ringIdx + side) % 2 === 0 ? 0 : 4]
+      const sPanel = makeUnitPlane(
+        11.4,
+        5.4,
+        getShojiMat((ringIdx + side) % 2 === 0 ? 0 : 4)
       );
       panelGroup.add(sPanel);
 
-      const balcony = addCastleEdges(new THREE.Mesh(shaftBalconyGeo, matCedarBeam));
+      const balcony = makeScaledBox(12.2, 0.45, 1.4, matCedarBeam);
       balcony.position.set(0, -2.9, 0.65);
       panelGroup.add(balcony);
 
@@ -1950,13 +2514,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     }
 
     if (ringIdx % 2 === 0 && sy > -96) {
-      const beam = addCastleEdges(new THREE.Mesh(shaftBeamGeo, matCrimsonLacquer));
+      const beam = makeScaledBox(13.6, 0.35, 0.45, matCrimsonLacquer);
       beam.position.set(0, sy + 2.6, -43.0 + (ringIdx % 4 === 0 ? 4.4 : -4.4));
       descentShaftGroup.add(beam);
     }
   }
 
-  mergeStaticGroup(THREE, descentShaftGroup);
+  runSafeMerge(descentShaftGroup);
   descentShaftGroup.updateMatrixWorld(true);
   descentShaftGroup.matrixAutoUpdate = false;
 
@@ -1964,7 +2528,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   // 5. FOUR DISTINCT CASTLE WINGS + AKAZA'S FINAL ARENA
   // ---------------------------------------------------------------------------
 
-  // === WING I (INTRO + SECTION A: Q1–Q8) — VERMILION DRUM BRIDGE ===
+  // === WING I (INTRO + SECTION A: Q1–Q8) - VERMILION DRUM BRIDGE ===
   (function buildWingA() {
     const wing = new THREE.Group();
     wing.name = 'castle_wingA';
@@ -1975,11 +2539,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const width = 7.8;
     const deckLen = length + 8;
     const deckCenterZ = -length * 0.5;
-    const lg = makeLanternGeos();
 
-    const deckBase = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width + 0.8, 0.62, deckLen), matDarkWood)
-    );
+    const deckBase = makeScaledBox(width + 0.8, 0.62, deckLen, matDarkWood);
     deckBase.position.set(0, -0.31, deckCenterZ);
     wing.add(deckBase);
 
@@ -1991,46 +2552,41 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     tatamiTop.position.set(0, 0.015, deckCenterZ);
     wing.add(tatamiTop);
 
-    const topRailGeo = new THREE.BoxGeometry(0.22, 0.16, deckLen);
-    const midRailGeo = new THREE.BoxGeometry(0.14, 0.12, deckLen);
     [-width * 0.5, width * 0.5].forEach((rx) => {
-      const topRail = addCastleEdges(new THREE.Mesh(topRailGeo, matCrimsonLacquer));
+      const topRail = makeScaledBox(0.22, 0.16, deckLen, matCrimsonLacquer);
       topRail.position.set(rx, 1.02, deckCenterZ);
       wing.add(topRail);
 
-      const midRail = addCastleEdges(new THREE.Mesh(midRailGeo, matCedarBeam));
+      const midRail = makeScaledBox(0.14, 0.12, deckLen, matCedarBeam);
       midRail.position.set(rx, 0.54, deckCenterZ);
       wing.add(midRail);
     });
 
-    const postGeo = new THREE.BoxGeometry(0.28, 1.32, 0.28);
-    const giboshiGeo = new THREE.ConeGeometry(0.22, 0.34, 6);
-
     for (let i = 0; i <= 8; i++) {
       const lz = -i * 12.5;
       [-width * 0.5, width * 0.5].forEach((rx, sIdx) => {
-        const post = addCastleEdges(new THREE.Mesh(postGeo, matCrimsonLacquer));
+        const post = makeScaledBox(0.28, 1.32, 0.28, matCrimsonLacquer);
         post.position.set(rx, 0.64, lz);
         wing.add(post);
 
-        const cap = addCastleEdges(new THREE.Mesh(giboshiGeo, matGoldLeaf), 30);
+        const cap = addCastleEdges(new THREE.Mesh(UNIT_GIBOSHI_GEO, matGoldLeaf), 30);
         cap.position.set(rx, 1.46, lz);
         wing.add(cap);
 
         if ((i + sIdx) % 2 === 1) {
-          const lan = createCastleLantern(i % 3 === 0 ? 'crimson' : 'amber', 0.88, lg);
+          const lan = createCastleLantern(i % 3 === 0 ? 'crimson' : 'amber', 0.88);
           lan.position.set(rx, 2.02, lz);
           wing.add(lan);
         }
       });
 
       if (i % 2 === 0 && i > 0) {
-        const torii = createVermilionToriiGate(width + 1.2, 8.2, lg);
+        const torii = createVermilionToriiGate(width + 1.2, 8.2, true);
         torii.position.set(0, 0, lz);
         wing.add(torii);
 
-        createHangingBanner(new THREE.Vector3(-width * 0.5 - 1.05, -115 + 6.8, -43 + lz), 0, matBannerWashi, 1.0, 2.5, 'A');
-        createHangingBanner(new THREE.Vector3(width * 0.5 + 1.05, -115 + 6.8, -43 + lz), 0, matBannerCrimson, 1.0, 2.5, 'A');
+        addHangingBannerToWing(wing, new THREE.Vector3(-width * 0.5 - 1.05, -115 + 6.8, -43 + lz), 0, matBannerWashi, 1.0, 2.5);
+        addHangingBannerToWing(wing, new THREE.Vector3(width * 0.5 + 1.05, -115 + 6.8, -43 + lz), 0, matBannerCrimson, 1.0, 2.5);
       }
 
       if (i < 8) {
@@ -2073,54 +2629,48 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     }
 
     castleRoot.add(wing);
-    mergeStaticGroup(THREE, wing);
-
-    // Character PNG cutouts standing on the Wing I tatami floor: Left -> Right -> Left
-    const cutoutLoader = new THREE.TextureLoader();
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: createContactShadowTex(),
-      transparent: true,
-      depthWrite: false,
+    runSafeMerge(wing, {
+      getBucket: (_obj, pos) => `z_${Math.floor(pos.z / 35)}`,
     });
 
+    // Character cutouts standing on the Wing I tatami floor: Left -> Right -> Left
     const wingACharacters = [
-      { url: '/characters/tanjiro.png', side: -1, x: -2.25, z: -19, h: 2.45, aspect: 687 / 977, rotY: 0.28 },
-      { url: '/characters/inosuke.png', side: 1,  x: 2.25,  z: -43, h: 2.85, aspect: 562 / 934, rotY: -0.28 },
-      { url: '/characters/zenitsu.png', side: -1, x: -2.25, z: -68, h: 3.15, aspect: 491 / 1020, rotY: 0.28 },
+      { name: 'tanjiro', side: -1, x: -2.25, z: -19, h: 2.45, aspect: 687 / 977, rotY: 0.28 },
+      { name: 'inosuke', side: 1,  x: 2.25,  z: -43, h: 2.85, aspect: 562 / 934, rotY: -0.28 },
+      { name: 'zenitsu', side: -1, x: -2.25, z: -68, h: 3.15, aspect: 491 / 1020, rotY: 0.28 },
     ];
 
     wingACharacters.forEach((ch) => {
-      const tex = cutoutLoader.load(ch.url);
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.generateMipmaps = true;
-
       const w = ch.h * ch.aspect;
-      const cutout = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, ch.h),
-        makeCastleCutoutMat(tex, ch.side)
-      );
+      const mat = makeCastleCutoutMat(null, ch.side);
+      const cutout = makeUnitPlane(w, ch.h, mat);
       cutout.position.set(ch.x, 0.015 + ch.h * 0.5, ch.z);
       cutout.rotation.y = ch.rotY;
+      cutout.visible = false;
       wing.add(cutout);
 
-      const shadow = new THREE.Mesh(
-        new THREE.PlaneGeometry(Math.max(1.35, w * 0.92), 1.05),
-        shadowMat
-      );
+      loadCharacterTex(ch.name, (tex) => {
+        mat.uniforms.uMap.value = tex;
+        cutout.visible = true;
+        triggerCutoutFade(mat);
+      });
+
+      const shadow = makeUnitPlane(Math.max(1.35, w * 0.92), 1.05, contactShadowMat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.set(ch.x, 0.026, ch.z);
       wing.add(shadow);
     });
 
+    bindRealmDissolve(wing, 'A');
     wing.updateMatrixWorld(true);
     wing.matrixAutoUpdate = false;
+    builtWings.A = true;
   })();
 
-  // === WING II (SECTION B: Q9–Q12) — ARCHITECTURAL SKETCH MAP WORLD (IMAGE 1!) ===
+  // === WING II (SECTION B: Q9–Q12) - ARCHITECTURAL SKETCH MAP WORLD (IMAGE 1!) ===
   // Entered via "Take On Me" real-time rotoscope transition! Dense Escher architectural wireframe
   // stacks on left, right, above, and below + drafting-paper map walkway + rose horizon energy streak!
-  (function buildWingB_SketchMapWorld() {
+  wingBuilders.B = function buildWingB_SketchMapWorld() {
     const wing = new THREE.Group();
     wing.name = 'castle_wingB_sketch';
     realmGroups.B = wing;
@@ -2133,29 +2683,25 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const deckCenterZ = -length * 0.5;
 
     // Drafting-paper architectural floorplan deck
-    const deckBase = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, 0.48, deckLen), matWashiPlaster)
-    );
+    const deckBase = makeScaledBox(width + 0.5, 0.48, deckLen, matWashiPlaster);
     deckBase.position.set(0, -0.24, deckCenterZ);
     wing.add(deckBase);
 
     const mapTop = new THREE.Mesh(
       makeScaledPlaneGeo(width - 0.3, deckLen - 0.4, 2, 16),
-      matSketchDeck
+      getMatSketchDeck()
     );
     mapTop.rotation.x = -Math.PI / 2;
     mapTop.position.set(0, 0.02, deckCenterZ);
     wing.add(mapTop);
 
     // Crisp architectural handrail lines & projection brackets
-    const railGeo = new THREE.BoxGeometry(0.12, 0.85, deckLen);
     [-width * 0.5, width * 0.5].forEach((rx) => {
-      const curb = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, deckLen), matWashiPlaster));
+      const curb = makeScaledBox(0.24, 0.24, deckLen, matWashiPlaster);
       curb.position.set(rx, 0.12, deckCenterZ);
       wing.add(curb);
-      const rail = addCastleEdges(new THREE.Mesh(railGeo, matWashiPlaster));
+      const rail = makeScaledBox(0.12 * 0.55, 0.85 * 0.18, deckLen, matWashiPlaster);
       rail.position.set(rx, 0.55, deckCenterZ);
-      rail.scale.set(0.55, 0.18, 1);
       wing.add(rail);
     });
 
@@ -2166,13 +2712,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       // Overhead crisp architectural sky-bridges spanning across the canyon!
       if (i % 2 === 1) {
-        const skyBridge = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(26, 0.8, 2.6), matWashiPlaster));
+        const skyBridge = makeScaledBox(26, 0.8, 2.6, matWashiPlaster);
         skyBridge.position.set(0, 8.2 + (i % 3) * 2.2, lz);
         wing.add(skyBridge);
 
         // Bridge balustrade slats
         [-1.15, 1.15].forEach((bz) => {
-          const br = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(26, 0.75, 0.14), matWashiPlaster));
+          const br = makeScaledBox(26, 0.75, 0.14, matWashiPlaster);
           br.position.set(0, 8.95 + (i % 3) * 2.2, lz + bz);
           wing.add(br);
         });
@@ -2248,47 +2794,58 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     }
 
     // Subtle horizontal rose-pink cartography glow ribbon down the far sketch horizon (echoing Image 1!)
-    const roseHorizonGlow = new THREE.Mesh(new THREE.PlaneGeometry(34, 6.5), matSketchRoseGlow);
+    const roseHorizonGlow = makeUnitPlane(34, 6.5, matSketchRoseGlow);
     roseHorizonGlow.position.set(0, 3.2, -length - 12);
     wing.add(roseHorizonGlow);
 
     // Architectural drafting war-map parapet on the right side of Wing II (clear of the x=3.58 fence, occludes Kiriya's cut-off legs!)
-    const kiriyaDeskBody = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.05, 0.58), matWashiPlaster));
+    const kiriyaDeskBody = makeScaledBox(1.85, 1.05, 0.58, matWashiPlaster);
     kiriyaDeskBody.position.set(2.35, 0.525, -26.2);
     kiriyaDeskBody.rotation.y = -0.22;
     wing.add(kiriyaDeskBody);
 
-    const kiriyaDeskTop = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 0.72), matWashiPlaster));
+    const kiriyaDeskTop = makeScaledBox(2.0, 0.09, 0.72, matWashiPlaster);
     kiriyaDeskTop.position.set(2.35, 1.08, -26.2);
     kiriyaDeskTop.rotation.y = -0.22;
     wing.add(kiriyaDeskTop);
 
+    // 1. Wing B Entrance (Architectural Sketch Shoji Doors - static frame merges into Wing B!)
+    createSlidingPortalGate(wing, new THREE.Vector3(24.0, -100.0, -162.0), Math.PI / 2, {
+      width: 8.0,
+      height: 7.4,
+      frameMat: matWashiPlaster,
+      lintelMat: matDarkWood,
+      doorFaceMat: getShojiMat(1),
+      seamGlowMat: matSketchRoseGlow,
+      openDist: 24,
+      fullOpenDist: 10,
+      wingTags: ['B'],
+    });
+
     castleRoot.add(wing);
-    mergeStaticGroup(THREE, wing);
+    runSafeMerge(wing, {
+      getBucket: (_obj, pos) => `x_${Math.floor(pos.x / 35)}`,
+    });
 
-    // Kiriya Ubuyashiki cutout standing behind the war-map parapet (hidden during transitions via uSketchBlend)
-    const kiriyaTex = new THREE.TextureLoader().load('/characters/kiriya.png');
-    kiriyaTex.minFilter = THREE.LinearMipmapLinearFilter;
-    kiriyaTex.magFilter = THREE.LinearFilter;
-    kiriyaTex.generateMipmaps = true;
-
+    // Kiriya Ubuyashiki cutout standing behind the war-map parapet (hidden when currentSketchBlend < 0.82)
     const kiriyaH = 2.05;
     const kiriyaW = kiriyaH * (676 / 968);
-    const kiriyaMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(kiriyaW, kiriyaH),
-      makeSketchCutoutMat(kiriyaTex)
-    );
+    const kiriyaMat = makeSketchCutoutMat(null);
+    kiriyaMesh = makeUnitPlane(kiriyaW, kiriyaH, kiriyaMat);
     kiriyaMesh.position.set(2.46, 0.25 + kiriyaH * 0.5, -26.64);
     kiriyaMesh.rotation.y = -0.22;
+    kiriyaMesh.visible = false;
     wing.add(kiriyaMesh);
 
-    // Static manga-ink Kasugai Crows with Yushiro's talisman tucked into distant upper corners of Wing II
-    const crowTex = new THREE.TextureLoader().load('/characters/kasugai-crow.png');
-    crowTex.minFilter = THREE.LinearMipmapLinearFilter;
-    crowTex.magFilter = THREE.LinearFilter;
-    crowTex.generateMipmaps = true;
-    const crowCutoutMat = makeSketchCutoutMat(crowTex, true);
+    loadCharacterTex('kiriya', (tex) => {
+      kiriyaMat.uniforms.uMap.value = tex;
+      kiriyaReady = true;
+      kiriyaMesh.visible = currentSketchBlend >= 0.82;
+      triggerCutoutFade(kiriyaMat);
+    });
 
+    // Static manga-ink Kasugai Crows with Yushiro's talisman tucked into distant upper corners of Wing II
+    const crowCutoutMat = makeSketchCutoutMat(null, true);
     const staticCrows = [
       { x: -3.8, y: 6.2, z: -33, w: 2.35, flipX: false, rotY: 0.22,  rotZ: -0.06 },
       { x: 3.9,  y: 6.4, z: -43, w: 2.20, flipX: true,  rotY: -0.22, rotZ: 0.08  },
@@ -2296,21 +2853,34 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     ];
     staticCrows.forEach((sc) => {
       const h = sc.w / (900 / 559);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(sc.w, h), crowCutoutMat);
+      const mesh = makeUnitPlane(sc.flipX ? -sc.w : sc.w, h, crowCutoutMat);
       mesh.position.set(sc.x, sc.y, sc.z);
       mesh.rotation.set(0, sc.rotY, sc.rotZ);
-      if (sc.flipX) mesh.scale.x = -1;
+      mesh.visible = false;
       wing.add(mesh);
+      crowMeshes.push(mesh);
     });
 
+    loadCharacterTex('kasugai-crow', (tex) => {
+      crowCutoutMat.uniforms.uMap.value = tex;
+      crowReady = true;
+      const show = currentSketchBlend >= 0.82;
+      for (let i = 0; i < crowMeshes.length; i++) {
+        crowMeshes[i].visible = show;
+      }
+      triggerCutoutFade(crowCutoutMat);
+    });
+
+    wing.visible = visibleWingSet.has('B');
+    lastVisMask = -1;
     wing.updateMatrixWorld(true);
     wing.matrixAutoUpdate = false;
-  })();
+  };
 
-  // === WING III (SECTION C: Q13–Q15) — DOMA'S ETERNAL PARADISE LOTUS POND & TEMPLE (IMAGE 3!) ===
+  // === WING III (SECTION C: Q13–Q15) - DOMA'S ETERNAL PARADISE LOTUS POND & TEMPLE (IMAGE 3!) ===
   // Low dark-timber stilt boardwalk piers skimming over a glowing bioluminescent emerald lotus pond
   // dotted with lily pads & glowing pink/ivory lotuses, leading straight toward Doma's Twin-Towered Temple!
-  (function buildWingC_DomaLotusTemple() {
+  wingBuilders.C = function buildWingC_DomaLotusTemple() {
     const wing = new THREE.Group();
     wing.name = 'castle_wingC_doma';
     realmGroups.C = wing;
@@ -2318,11 +2888,10 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     wing.position.set(104, -130, -138);
     wing.rotation.y = Math.PI;
 
-    const lg = makeLanternGeos();
     const waterY = -0.62; // Relative to -130 -> world y = -130.62
 
     // 1. Vast Shimmering Bioluminescent Emerald Lotus Pond Water Surface
-    const pondMesh = new THREE.Mesh(new THREE.PlaneGeometry(156, 156), matLotusPondWater);
+    const pondMesh = makeUnitPlane(156, 156, getMatLotusPondWater());
     pondMesh.rotation.x = -Math.PI / 2;
     pondMesh.position.set(0, waterY, -54);
     wing.add(pondMesh);
@@ -2330,21 +2899,17 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     // 2. Low Dark-Timber Stilt Boardwalk Piers (foreground silhouette of Image 3!)
     const mainPierLen = 62;
     const mainPierW = 5.4;
-    const mainPierDeck = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(mainPierW, 0.24, mainPierLen), matPierWood)
-    );
+    const mainPierDeck = makeScaledBox(mainPierW, 0.24, mainPierLen, matPierWood);
     mainPierDeck.position.set(0, -0.02, -mainPierLen * 0.5 + 4);
     wing.add(mainPierDeck);
 
     // Transverse deck plank strips & dark stilt pilings plunging into the emerald water!
-    const stiltGeo = new THREE.CylinderGeometry(0.11, 0.13, 2.4, 6);
-    const crossBeamGeo = new THREE.BoxGeometry(mainPierW + 0.4, 0.18, 0.22);
     for (let z = 2; z >= -54; z -= 4.2) {
-      const cb = addCastleEdges(new THREE.Mesh(crossBeamGeo, matPierWood));
+      const cb = makeScaledBox(mainPierW + 0.4, 0.18, 0.22, matPierWood);
       cb.position.set(0, -0.22, z);
       wing.add(cb);
       [-mainPierW * 0.44, mainPierW * 0.44].forEach((sx) => {
-        const stilt = addCastleEdges(new THREE.Mesh(stiltGeo, matPierWood), 30);
+        const stilt = addCastleEdges(new THREE.Mesh(UNIT_STILT_GEO, matPierWood), 30);
         stilt.position.set(sx, -1.25, z);
         wing.add(stilt);
       });
@@ -2352,11 +2917,11 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       // Slender wooden pier lantern posts casting warm golden pools onto the emerald pond
       if (Math.round(Math.abs(z)) % 8 === 0) {
         [-1, 1].forEach((side) => {
-          const post = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.9, 0.14), matPierWood));
+          const post = makeScaledBox(0.14, 1.9, 0.14, matPierWood);
           post.position.set(side * (mainPierW * 0.52), 0.95, z);
           wing.add(post);
 
-          const lan = createCastleLantern('amber', 0.72, lg);
+          const lan = createCastleLantern('amber', 0.72);
           lan.position.set(side * (mainPierW * 0.52), 1.98, z);
           wing.add(lan);
         });
@@ -2373,7 +2938,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       { x: 18.5, z: -50, w: 28, d: 2.2 },
     ];
     sidePiers.forEach((sp) => {
-      const deck = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(sp.w, 0.22, sp.d), matPierWood));
+      const deck = makeScaledBox(sp.w, 0.22, sp.d, matPierWood);
       deck.position.set(sp.x, -0.05, sp.z);
       wing.add(deck);
 
@@ -2381,23 +2946,23 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       const numStilts = Math.max(2, Math.floor(sp.w / 4.5));
       for (let s = 0; s <= numStilts; s++) {
         const px = sp.x - sp.w * 0.45 + (s / numStilts) * (sp.w * 0.9);
-        const st1 = addCastleEdges(new THREE.Mesh(stiltGeo, matPierWood), 30);
+        const st1 = addCastleEdges(new THREE.Mesh(UNIT_STILT_GEO, matPierWood), 30);
         st1.position.set(px, -1.25, sp.z - sp.d * 0.36);
-        const st2 = addCastleEdges(new THREE.Mesh(stiltGeo, matPierWood), 30);
+        const st2 = addCastleEdges(new THREE.Mesh(UNIT_STILT_GEO, matPierWood), 30);
         st2.position.set(px, -1.25, sp.z + sp.d * 0.36);
         wing.add(st1, st2);
       }
 
       // Occasional warm paper pier lantern out on the side walkways
-      const lan = createCastleLantern('amber', 0.68, lg);
+      const lan = createCastleLantern('amber', 0.68);
       lan.position.set(sp.x + (sp.x > 0 ? sp.w * 0.36 : -sp.w * 0.36), 1.65, sp.z);
-      const lPost = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.65, 0.12), matPierWood));
+      const lPost = makeScaledBox(0.12, 1.65, 0.12, matPierWood);
       lPost.position.set(sp.x + (sp.x > 0 ? sp.w * 0.36 : -sp.w * 0.36), 0.8, sp.z);
       wing.add(lPost, lan);
     });
 
     // 3. Scattered Floating Emerald Lily Pads & Glowing Pink/Ivory Lotus Blossoms!
-    const padGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.05, 9, 1, false, 0.28, Math.PI * 1.84);
+    const lotusSpecs = [];
     for (let i = 0; i < 115; i++) {
       const h1 = Math.sin(i * 127.1 + 19.3) * 43758.5453;
       const r1 = h1 - Math.floor(h1);
@@ -2411,7 +2976,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       const pz = -2.0 - r2 * 64.0;
       const scale = 0.55 + r3 * 1.15;
 
-      const pad = addCastleEdges(new THREE.Mesh(padGeo, matLilyPad), 35);
+      const pad = addCastleEdges(new THREE.Mesh(UNIT_LILY_PAD_GEO, matLilyPad), 35);
       pad.position.set(px, waterY + 0.03, pz);
       pad.rotation.y = r3 * Math.PI * 2;
       pad.scale.set(scale, 1, scale);
@@ -2419,77 +2984,70 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       // Add glowing emerald underwater glow pools under select lily clusters
       if (i % 6 === 0) {
-        const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.2), matEmeraldGlow);
+        const pool = makeUnitPlane(4.2, 4.2, matEmeraldGlow);
         pool.rotation.x = -Math.PI / 2;
         pool.position.set(px, waterY + 0.05, pz);
         wing.add(pool);
       }
 
-      // Add glowing pink & ivory lotus flowers floating gently!
+      // Collect lotus blossom instances (rendered via 4 GPU-animated InstancedMeshes!)
       if (i % 4 === 0 && Math.abs(px) < 22) {
-        const lotus = createLotusBlossom(0.75 + r3 * 0.6, i % 8 === 0);
-        lotus.userData.dynamic = true;
-        // Convert local (px, waterY, pz) into world space: origin (104,-130,-138), yaw PI -> world = (104 - px, -130 + waterY, -138 - pz)
-        lotus.position.set(104 - px, -130 + waterY + 0.04, -138 - pz);
-        castleRoot.add(lotus);
-        floatingLotuses.push({ group: lotus, baseY: -130 + waterY + 0.04, phase: r3 * Math.PI * 2 });
+        lotusSpecs.push({
+          x: px,
+          y: waterY + 0.04,
+          z: pz,
+          scale: 0.75 + r3 * 0.6,
+          pink: i % 8 === 0,
+          phase: r3 * Math.PI * 2,
+        });
       }
     }
 
     // 4. DOMA'S MONUMENTAL TWIN-TOWERED TEMPLE PALACE (OPEN-SKY CENTRAL SANCTUARY FOR SMOOTH TRANSITION!)
-    // Built directly from Image 3: Glowing vermilion-amber base + blazing central ceremonial stairs
-    // + twin 3-story flanking upturned-eave pagodas + cool pale ice-blue lower roof highlights,
-    // with an open-air central atrium so the camera glides cleanly through the parting sanctuary doors
-    // and ascends smoothly above the roofs into Wing IV without clipping any geometry!
     const temple = new THREE.Group();
     temple.position.set(0, waterY + 0.2, -74);
 
-    // Illuminated Waterfront Terrace Foundation (flush 2.2m height across full temple footprint — no floating gap!)
     [-16.5, 16.5].forEach((tx) => {
-      const wingTerrace = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(24.0, 2.2, 16), matTempleDarkRoof));
+      const wingTerrace = makeScaledBox(24.0, 2.2, 16, matTempleDarkRoof);
       wingTerrace.position.set(tx, 1.1, 0);
       temple.add(wingTerrace);
     });
-    const centerDeck = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(12.6, 2.2, 22), matTempleDarkRoof));
+    const centerDeck = makeScaledBox(12.6, 2.2, 22, matTempleDarkRoof);
     centerDeck.position.set(0, 1.1, -3.0);
     temple.add(centerDeck);
-    const centerCarpet = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.14, 20), matTempleVermilion));
+    const centerCarpet = makeScaledBox(10.8, 0.14, 20, matTempleVermilion);
     centerCarpet.position.set(0, 2.25, -2.5);
     temple.add(centerCarpet);
 
-    const terraceGlowStrip = new THREE.Mesh(new THREE.BoxGeometry(44, 0.55, 0.4), matLanternCore);
+    const terraceGlowStrip = new THREE.Mesh(UNIT_BOX_GEO, matLanternCore);
+    terraceGlowStrip.scale.set(44, 0.55, 0.4);
     terraceGlowStrip.position.set(0, 2.25, 8.05);
     temple.add(terraceGlowStrip);
 
     // Stepped glowing golden stairs cascading down to the water (open-air walkway, no blocking wall!)
     for (let s = 0; s < 5; s++) {
-      const stepMesh = addCastleEdges(
-        new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.36, 1.2), s % 2 === 0 ? matLanternCore : matGoldLeaf)
-      );
+      const stepMesh = makeScaledBox(8.8, 0.36, 1.2, s % 2 === 0 ? matLanternCore : matGoldLeaf);
       stepMesh.position.set(0, 0.35 + s * 0.28, 9.2 - s * 0.9);
       temple.add(stepMesh);
     }
 
     // Flanking Vermilion Temple Sanctuary Pillars framing the open-sky ascension courtyard
-    // (No low crossbar roof blocking the upward curve into Wing IV; Gate 3 provides the grand parting doorway!)
     [-5.6, 5.6].forEach((px) => {
-      const pillar = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.95, 13.5, 0.95), matTempleVermilion));
+      const pillar = makeScaledBox(0.95, 13.5, 0.95, matTempleVermilion);
       pillar.position.set(px, 6.75, 2.2);
       temple.add(pillar);
-      const cap = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 1.5), matGoldLeaf));
+      const cap = makeScaledBox(1.5, 0.55, 1.5, matGoldLeaf);
       cap.position.set(px, 13.7, 2.2);
       temple.add(cap);
     });
 
     // Intense blazing amber halo radiating from the central stairs & open sanctuary!
-    const centerBlaze = new THREE.Mesh(new THREE.PlaneGeometry(24, 16), matAmberGlow);
+    const centerBlaze = makeUnitPlane(24, 16, matAmberGlow);
     centerBlaze.position.set(0, 5.6, 9.2);
-    const centerCrimson = new THREE.Mesh(new THREE.PlaneGeometry(30, 18), matCrimsonGlow);
+    const centerCrimson = makeUnitPlane(30, 18, matCrimsonGlow);
     centerCrimson.position.set(0, 7.2, 8.6);
     temple.add(centerBlaze, centerCrimson);
 
-    // Twin Flanking 3-Story Upturned-Eave Pagoda Towers + Pale Ice-Blue Lower Side Wings (zero roof clipping!)
-    // Spaced cleanly at ±13.0m (outer eave ±18.6) & iceWing at ±24.2m (inner eave ±19.2)
     [-1, 1].forEach((side) => {
       const tower = createCastlePavilion({
         w: 9.2,
@@ -2507,7 +3065,6 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       tower.position.set(side * 13.0, 2.2, 0);
       temple.add(tower);
 
-      // Lower outer wing pavilion with ICONIC Pale Ice-Blue Illuminated Eaves (cleanly separated from pagoda eaves!)
       const iceWing = createCastlePavilion({
         w: 8.0,
         d: 6.4,
@@ -2524,7 +3081,6 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       iceWing.position.set(side * 24.2, 1.8, 2.2);
       temple.add(iceWing);
 
-      // Distant miniature lakeside horizon pavilions flanking left & right (Image 3 shoreline!)
       const farShrine = createCastlePavilion({
         w: 5.2,
         d: 5.2,
@@ -2542,10 +3098,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       temple.add(farShrine);
     });
 
-    // Upper central sanctuary backdrop spire set BEHIND the open-sky courtyard (local z = -11 -> world z = -53!)
-    // Keeps the skyline silhouette while leaving the central ascension shaft 100% open sky!
-    // Solid dark foundation plinth directly underneath linkHall so it sits grounded on the water!
-    const linkBase = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(13.2, 2.4, 8.2), matTempleDarkRoof));
+    const linkBase = makeScaledBox(13.2, 2.4, 8.2, matTempleDarkRoof);
     linkBase.position.set(0, 1.2, -11.5);
     temple.add(linkBase);
 
@@ -2567,72 +3120,88 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     wing.add(temple);
 
+    // 2. Wing C Entrance (Doma's Midnight Frost-Teal Sliding Doors opening onto the Lotus Pond!)
+    createSlidingPortalGate(wing, new THREE.Vector3(104.0, -130.0, -141.0), 0, {
+      width: 8.2,
+      height: 7.6,
+      frameMat: matTempleDarkRoof,
+      lintelMat: matTempleEaveIce,
+      doorFaceMat: getShojiMat(3),
+      seamGlowMat: matEmeraldGlow,
+      openDist: 24,
+      fullOpenDist: 10,
+      wingTags: ['C'],
+    });
+
+    // 3. Doma's Temple Central Sanctuary Doors (part wide open so camera glides cleanly inside & rises!)
+    createSlidingPortalGate(wing, new THREE.Vector3(104.0, -130.0, -78.5), 0, {
+      width: 8.6,
+      height: 10.8,
+      frameMat: matTempleDarkRoof,
+      lintelMat: matTempleVermilion,
+      doorFaceMat: getShojiMat(4),
+      seamGlowMat: matAmberGlow,
+      openDist: 28,
+      fullOpenDist: 12,
+      wingTags: ['C'],
+    });
+
     castleRoot.add(wing);
-    mergeStaticGroup(THREE, wing);
+    runSafeMerge(wing);
+
+    // Add 4 GPU-animated InstancedMeshes for all floating lotus blossoms
+    createInstancedLotuses(wing, lotusSpecs);
 
     // Shinobu Kocho cutout standing on the boardwalk path leading to Doma's Sanctuary!
-    const shinobuTex = new THREE.TextureLoader().load('/characters/shinobu.png');
-    shinobuTex.minFilter = THREE.LinearMipmapLinearFilter;
-    shinobuTex.magFilter = THREE.LinearFilter;
-    shinobuTex.generateMipmaps = true;
-
     const shinobuH = 2.32;
     const shinobuW = shinobuH * (1100 / 834);
-    const shinobuMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(shinobuW, shinobuH),
-      makeDomaCutoutMat(shinobuTex, 1)
-    );
-    // Boardwalk top is at y = 0.10; placed on right side so her stinger sword extends dramatically across the path!
+    const shinobuMat = makeDomaCutoutMat(null, 1);
+    const shinobuMesh = makeUnitPlane(shinobuW, shinobuH, shinobuMat);
     shinobuMesh.position.set(1.10, 0.10 + shinobuH * 0.5, -20.5);
     shinobuMesh.rotation.y = -0.18;
+    shinobuMesh.visible = false;
     wing.add(shinobuMesh);
 
-    const shinobuShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.75, 1.10),
-      new THREE.MeshBasicMaterial({
-        map: createContactShadowTex(),
-        transparent: true,
-        depthWrite: false,
-      })
-    );
+    loadCharacterTex('shinobu', (tex) => {
+      shinobuMat.uniforms.uMap.value = tex;
+      shinobuMesh.visible = true;
+      triggerCutoutFade(shinobuMat);
+    });
+
+    const shinobuShadow = makeUnitPlane(1.75, 1.10, contactShadowMat);
     shinobuShadow.rotation.x = -Math.PI / 2;
     shinobuShadow.position.set(1.48, 0.112, -20.42);
     wing.add(shinobuShadow);
 
-    // Doma standing dead-center on the vermilion sanctuary carpet just behind the parting sliding doors (z = -59.5)!
-    const domaTex = new THREE.TextureLoader().load('/characters/doma.png');
-    domaTex.minFilter = THREE.LinearMipmapLinearFilter;
-    domaTex.magFilter = THREE.LinearFilter;
-    domaTex.generateMipmaps = true;
-
+    // Doma standing dead-center on the vermilion sanctuary carpet just behind the parting sliding doors
     const domaH = 3.45;
     const domaW = domaH * (705 / 1023);
     const domaFloorY = waterY + 0.2 + 2.25 + 0.07; // Top of centerCarpet (y = 1.90)
-    const domaMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(domaW, domaH),
-      makeCastleCutoutMat(domaTex, 0)
-    );
+    const domaMat = makeCastleCutoutMat(null, 0);
+    const domaMesh = makeUnitPlane(domaW, domaH, domaMat);
     domaMesh.position.set(0, domaFloorY + domaH * 0.5, -69.5);
+    domaMesh.visible = false;
     wing.add(domaMesh);
 
-    const domaShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.1, 1.3),
-      new THREE.MeshBasicMaterial({
-        map: createContactShadowTex(),
-        transparent: true,
-        depthWrite: false,
-      })
-    );
+    loadCharacterTex('doma', (tex) => {
+      domaMat.uniforms.uMap.value = tex;
+      domaMesh.visible = true;
+      triggerCutoutFade(domaMat);
+    });
+
+    const domaShadow = makeUnitPlane(2.1, 1.3, contactShadowMat);
     domaShadow.rotation.x = -Math.PI / 2;
     domaShadow.position.set(0, domaFloorY + 0.015, -69.5);
     wing.add(domaShadow);
 
+    wing.visible = visibleWingSet.has('C');
+    lastVisMask = -1;
     wing.updateMatrixWorld(true);
     wing.matrixAutoUpdate = false;
-  })();
+  };
 
-  // === WING IV (SECTION D: Q16–Q21) — GOLD-LEAF BYOBU & SAKURA SANCTUARY HALL ===
-  (function buildWingD() {
+  // === WING IV (SECTION D: Q16–Q21) - GOLD-LEAF BYOBU & SAKURA SANCTUARY HALL ===
+  wingBuilders.D = function buildWingD() {
     const wing = new THREE.Group();
     wing.name = 'castle_wingD';
     realmGroups.D = wing;
@@ -2643,11 +3212,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const width = 8.4;
     const deckLen = length + 8;
     const deckCenterZ = -length * 0.5;
-    const lg = makeLanternGeos();
 
-    const deckBase = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(width + 1.0, 0.60, deckLen), matDarkWood)
-    );
+    const deckBase = makeScaledBox(width + 1.0, 0.60, deckLen, matDarkWood);
     deckBase.position.set(0, -0.30, deckCenterZ);
     wing.add(deckBase);
 
@@ -2660,18 +3226,17 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     wing.add(tatamiTop);
 
     [-width * 0.5, width * 0.5].forEach((rx) => {
-      const curb = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, deckLen), matDarkWood));
+      const curb = makeScaledBox(0.32, 0.28, deckLen, matDarkWood);
       curb.position.set(rx, 0.14, deckCenterZ);
       wing.add(curb);
-      const goldTrim = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, deckLen), matGoldLeaf));
+      const goldTrim = makeScaledBox(0.14, 0.10, deckLen, matGoldLeaf);
       goldTrim.position.set(rx, 0.32, deckCenterZ);
       wing.add(goldTrim);
     });
 
-    const byobuFrameGeo = new THREE.BoxGeometry(0.24, 4.4, 7.6);
-    const byobuPanelGeo = new THREE.PlaneGeometry(7.2, 4.0);
-    const pillarGeo = new THREE.BoxGeometry(0.40, 8.0, 0.40);
-    const lintelGeo = new THREE.BoxGeometry(width + 2.8, 0.48, 0.52);
+    const wingFusumaMat = getMatFusuma();
+    const wingByobuMat = getMatByobuWave();
+    const wingBannerSakuraMat = getMatBannerSakura();
 
     for (let i = 0; i <= 6; i++) {
       const lz = -i * 12;
@@ -2683,20 +3248,20 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
       if (i % 2 === 0 && i < 6) {
         [-width * 0.54, width * 0.54].forEach((px) => {
-          const p = addCastleEdges(new THREE.Mesh(pillarGeo, matDarkWood));
+          const p = makeScaledBox(0.40, 8.0, 0.40, matDarkWood);
           p.position.set(px, 4.0, lz);
           wing.add(p);
         });
-        const lintel = addCastleEdges(new THREE.Mesh(lintelGeo, matCedarBeam));
+        const lintel = makeScaledBox(width + 2.8, 0.48, 0.52, matCedarBeam);
         lintel.position.set(0, 7.8, lz);
         wing.add(lintel);
-        const goldBar = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(width + 3.2, 0.18, 0.62), matGoldLeaf));
+        const goldBar = makeScaledBox(width + 3.2, 0.18, 0.62, matGoldLeaf);
         goldBar.position.set(0, 8.12, lz);
         wing.add(goldBar);
 
         const worldX = 82 + lz;
-        createHangingBanner(new THREE.Vector3(worldX, -104 + 7.55, -66 - 2.2), Math.PI / 2, matBannerSakura, 0.95, 2.0, 'D');
-        createHangingBanner(new THREE.Vector3(worldX, -104 + 7.55, -66 + 2.2), Math.PI / 2, matBannerWashi, 0.95, 2.0, 'D');
+        addHangingBannerToWing(wing, new THREE.Vector3(worldX, -104 + 7.55, -66 - 2.2), Math.PI / 2, wingBannerSakuraMat, 0.95, 2.0);
+        addHangingBannerToWing(wing, new THREE.Vector3(worldX, -104 + 7.55, -66 + 2.2), Math.PI / 2, matBannerWashi, 0.95, 2.0);
       }
 
       if (i < 6) {
@@ -2706,18 +3271,19 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
           screenGroup.position.set(side * (width * 0.5 + 1.5), 2.2, midZ);
           screenGroup.rotation.y = side * (i % 2 === 0 ? 0.16 : -0.16);
 
-          const frame = addCastleEdges(new THREE.Mesh(byobuFrameGeo, matDarkWood));
+          const frame = makeScaledBox(0.24, 4.4, 7.6, matDarkWood);
           screenGroup.add(frame);
 
-          const mural = new THREE.Mesh(
-            byobuPanelGeo,
-            (i + (side > 0 ? 1 : 0)) % 2 === 0 ? matByobuWave : matFusuma
+          const mural = makeUnitPlane(
+            7.2,
+            4.0,
+            (i + (side > 0 ? 1 : 0)) % 2 === 0 ? wingByobuMat : wingFusumaMat
           );
           mural.position.x = side > 0 ? -0.15 : 0.15;
           mural.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
           screenGroup.add(mural);
 
-          const glow = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 5.2), side > 0 ? matAmberGlow : matBlushGlow);
+          const glow = makeUnitPlane(8.2, 5.2, side > 0 ? matAmberGlow : matBlushGlow);
           glow.position.x = side > 0 ? -0.35 : 0.35;
           glow.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
           screenGroup.add(glow);
@@ -2744,7 +3310,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         });
 
         if (i % 2 === 1) {
-          const hangLan = createCastleLantern('amber', 1.05, lg);
+          const hangLan = createCastleLantern('amber', 1.05);
           hangLan.position.set(0, 6.8, midZ);
           wing.add(hangLan);
         }
@@ -2752,84 +3318,103 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     }
 
     // Low dark-wood & gold-trimmed seated Biwa dais for Nakime just before the final sliding door (z = -78)
-    const nakimeDais = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 1.5), matDarkWood));
+    const nakimeDais = makeScaledBox(2.3, 0.14, 1.5, matDarkWood);
     nakimeDais.position.set(0, 0.086, -73.5);
     wing.add(nakimeDais);
-    const nakimeDaisTrim = addCastleEdges(new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.04, 1.62), matGoldLeaf));
+    const nakimeDaisTrim = makeScaledBox(2.42, 0.04, 1.62, matGoldLeaf);
     nakimeDaisTrim.position.set(0, 0.16, -73.5);
     wing.add(nakimeDaisTrim);
 
-    castleRoot.add(wing);
-    mergeStaticGroup(THREE, wing);
-
-    // Nakime seated dead-center just before the Wing IV -> Submit final sliding door (transitions to open eye on approach!)
-    const nakimeLoader = new THREE.TextureLoader();
-    const nakimeClosedTex = nakimeLoader.load('/characters/nakime-closed.png');
-    const nakimeOpenTex = nakimeLoader.load('/characters/nakime-open.png');
-    [nakimeClosedTex, nakimeOpenTex].forEach((t) => {
-      t.minFilter = THREE.LinearMipmapLinearFilter;
-      t.magFilter = THREE.LinearFilter;
-      t.generateMipmaps = true;
+    // 4. Wing D Entrance (Gold-Leaf Painted Fusuma Doors welcoming you into the Byobu Sanctuary!)
+    createSlidingPortalGate(wing, new THREE.Vector3(85.5, -104.0, -66.0), Math.PI / 2, {
+      width: 8.8,
+      height: 7.8,
+      frameMat: matDarkWood,
+      lintelMat: matGoldLeaf,
+      doorFaceMat: wingFusumaMat,
+      seamGlowMat: matAmberGlow,
+      openDist: 24,
+      fullOpenDist: 9,
+      wingTags: ['D'],
     });
 
+    // 5. Wing D Exit -> Akaza's Arena (Ceremonial Crimson & Gold Fusuma Doors parting to unveil the Compass Arena!)
+    createSlidingPortalGate(wing, new THREE.Vector3(4.0, -104.0, -66.0), Math.PI / 2, {
+      width: 9.0,
+      height: 7.8,
+      frameMat: matAkazaTimber,
+      lintelMat: matCrimsonLacquer,
+      doorFaceMat: wingByobuMat,
+      seamGlowMat: matIceCyanGlow,
+      openDist: 15,
+      fullOpenDist: 5,
+      wingTags: ['D'],
+    });
+
+    castleRoot.add(wing);
+    runSafeMerge(wing, {
+      getBucket: (_obj, pos) => `x_${Math.floor(pos.x / 35)}`,
+    });
+
+    // Nakime seated dead-center just before the Wing IV -> Submit final sliding door (transitions to open eye on approach!)
     const nakimeH = 2.08;
     const nakimeW = nakimeH * (820 / 980);
-    const nakimeMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(nakimeW, nakimeH),
-      makeNakimeCutoutMat(nakimeClosedTex, nakimeOpenTex)
-    );
+    const nakimeMat = makeNakimeCutoutMat(null, null);
+    const nakimeMesh = makeUnitPlane(nakimeW, nakimeH, nakimeMat);
     nakimeMesh.position.set(0, 0.18 + nakimeH * 0.5, -73.5);
+    nakimeMesh.visible = false;
     wing.add(nakimeMesh);
 
-    const nakimeShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.0, 1.25),
-      new THREE.MeshBasicMaterial({
-        map: createContactShadowTex(),
-        transparent: true,
-        depthWrite: false,
-      })
-    );
+    loadCharacterTex('nakime-closed', (tex) => {
+      nakimeMat.uniforms.uMapClosed.value = tex;
+      if (!nakimeMat.uniforms.uMapOpen.value) nakimeMat.uniforms.uMapOpen.value = tex;
+      nakimeMesh.visible = true;
+      triggerCutoutFade(nakimeMat);
+    });
+    loadCharacterTex('nakime-open', (tex) => {
+      nakimeMat.uniforms.uMapOpen.value = tex;
+      if (!nakimeMat.uniforms.uMapClosed.value) nakimeMat.uniforms.uMapClosed.value = tex;
+      nakimeMesh.visible = true;
+      triggerCutoutFade(nakimeMat);
+    });
+
+    const nakimeShadow = makeUnitPlane(2.0, 1.25, contactShadowMat);
     nakimeShadow.rotation.x = -Math.PI / 2;
     nakimeShadow.position.set(0, 0.188, -73.5);
     wing.add(nakimeShadow);
 
+    wing.visible = visibleWingSet.has('D');
+    lastVisMask = -1;
     wing.updateMatrixWorld(true);
     wing.matrixAutoUpdate = false;
-  })();
+  };
 
-  // === FINAL CHAMBER — AKAZA'S BATTLE ARENA (IMAGE 2!) ===
-  // Monumental open-air wooden fighting stage suspended mid-tower:
-  // 4 heavy corner timber pillars + massive overhanging multi-tiered wooden crown overhead,
-  // glowing icy-blue 12-point Compass Needle (羅針) floor mandala, fiery orange Infinity Castle towers
-  // surging from ABOVE, and cold glacial-blue glowing shoji towers & cyan mist cascades rising from BELOW!
-  (function buildAkazaBattleArena() {
+  // === FINAL CHAMBER - AKAZA'S BATTLE ARENA (IMAGE 2!) ===
+  wingBuilders.submit = function buildAkazaBattleArena() {
     const arenaGroup = new THREE.Group();
     arenaGroup.name = 'castle_akaza_arena';
     realmGroups.submit = arenaGroup;
     arenaGroup.position.set(-28, -96, -66);
 
-    const lg = makeLanternGeos();
-
     // 1. Open-Air Dark-Timber Battle Stage Platform (18 × 16)
     const stageW = 18;
     const stageD = 16;
-    const stageFloor = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(stageW, 1.1, stageD), matAkazaTimber)
-    );
+    const stageFloor = makeScaledBox(stageW, 1.1, stageD, matAkazaTimber);
     stageFloor.position.y = -0.55;
     arenaGroup.add(stageFloor);
 
     // Dark midnight-indigo charred tatami battle deck inset (high contrast for electric-cyan Compass Needle!)
-    const stageDeck = new THREE.Mesh(makeScaledPlaneGeo(stageW - 1.4, stageD - 1.4, 4, 4), matAkazaFloor);
+    const stageDeck = new THREE.Mesh(makeScaledPlaneGeo(stageW - 1.4, stageD - 1.4, 4, 4), getMatAkazaFloor());
     stageDeck.rotation.x = -Math.PI / 2;
     stageDeck.position.y = 0.02;
     arenaGroup.add(stageDeck);
 
     // Glowing Electric-Cyan 12-Point Snowflake Compass Needle (破壊殺・羅針) Mandala on the Arena Floor!
-    akazaCompassRing = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 13.5), matAkazaCompass);
+    akazaCompassRing = makeUnitPlane(13.5, 13.5, getMatAkazaCompass());
     akazaCompassRing.rotation.x = -Math.PI / 2;
     akazaCompassRing.position.set(-28, -96 + 0.06, -66);
     akazaCompassRing.userData.dynamic = true;
+    akazaCompassRing.visible = visibleWingSet.has('submit');
     castleRoot.add(akazaCompassRing);
 
     // 2. Massive Lower Tower Pillar Substructure plunging 30m into the glacial-blue abyss (Image 2 lower tower!)
@@ -2851,22 +3436,19 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     // 3. Four Heavy Structural Corner Timber Columns framing the Open-Air Arena (Image 2 center stage!)
     const colH = 10.6;
-    const colGeo = new THREE.BoxGeometry(0.95, colH, 0.95);
     [
       [-stageW * 0.45, -stageD * 0.44],
       [stageW * 0.45, -stageD * 0.44],
       [-stageW * 0.45, stageD * 0.44],
       [stageW * 0.45, stageD * 0.44],
     ].forEach(([cx, cz]) => {
-      const col = addCastleEdges(new THREE.Mesh(colGeo, matAkazaTimber));
+      const col = makeScaledBox(0.95, colH, 0.95, matAkazaTimber);
       col.position.set(cx, colH * 0.5, cz);
       arenaGroup.add(col);
     });
 
     // Heavy coffered ceiling apron & massive overhanging multi-tiered wooden upper tower crown (Image 2 top tower!)
-    const ceilingApron = addCastleEdges(
-      new THREE.Mesh(new THREE.BoxGeometry(stageW + 2.4, 1.3, stageD + 2.4), matAkazaTimber)
-    );
+    const ceilingApron = makeScaledBox(stageW + 2.4, 1.3, stageD + 2.4, matAkazaTimber);
     ceilingApron.position.y = colH + 0.55;
     arenaGroup.add(ceilingApron);
 
@@ -2888,24 +3470,23 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     // Warm golden ceiling lanterns hanging inside the open arena framing the fiery top light!
     [-4.8, 4.8].forEach((lz) => {
-      const hangL = createCastleLantern('amber', 1.15, lg);
+      const hangL = createCastleLantern('amber', 1.15);
       hangL.position.set(-2.5, colH - 1.1, lz);
       arenaGroup.add(hangL);
     });
     [-1.4, 1.4].forEach((lz) => {
-      const centerL = createCastleLantern('amber', 0.72, lg);
+      const centerL = createCastleLantern('amber', 0.72);
       centerL.position.set(0.4, colH - 1.35, lz);
       arenaGroup.add(centerL);
     });
 
     // Subtle smoky glacial-blue mist halo behind Akaza inside the open-air wooden frame!
-    const arenaBackMist = new THREE.Mesh(new THREE.PlaneGeometry(14.5, 9.5), matIceCyanGlow);
+    const arenaBackMist = makeUnitPlane(14.5, 9.5, matIceCyanGlow);
     arenaBackMist.position.set(-6.2, 4.4, 0);
     arenaBackMist.rotation.y = Math.PI / 2;
     arenaGroup.add(arenaBackMist);
 
     // Dual ascending ceremonial wooden staircases connecting Wing D's exit cleanly up to Akaza's eastern edge
-    // (Starts at local x = +23.0, length 13.8 -> ends flush at local x = +9.2, NEVER penetrating the stage floor!)
     [-1, 1].forEach((side) => {
       const stair = createFloatingStaircase(13.8, 2.8, 12, 7.8, matCrimsonLacquer);
       stair.position.set(23.0, -7.8, side * 4.8);
@@ -2914,7 +3495,6 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
 
     // 4. PANORAMIC FIRE-ABOVE / GLACIAL-BLUE-BELOW CHASM TOWERS BEHIND THE ARENA (IMAGE 2 BACKDROP!)
-    // Cleanly separated vertically (7.5m–10m sky gap between upper inverted fire roofs & lower upright blue roofs!)
     const upperFireSpecs = [
       { x: -32, y: 24.5, z: -22, w: 11, d: 10, floors: 4, rotZ: Math.PI },
       { x: -38, y: 26.5, z: 0, w: 13, d: 12, floors: 4, rotZ: Math.PI },
@@ -2941,8 +3521,6 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       arenaGroup.add(p);
     });
 
-    // Lower Glacial Cyan-Blue Shoji Towers & Glowing Ice-Blue Energy Cascades (Image 2 bottom!)
-    // Roof peaks terminate cleanly around y = +0.5..+1.5, leaving ~8–10m open sky below the upper inverted towers!
     const lowerIceSpecs = [
       { x: -28, y: -13.0, z: -18, w: 10.5, d: 9.5, floors: 4 },
       { x: -38, y: -14.0, z: 2, w: 12, d: 11, floors: 4 },
@@ -2970,7 +3548,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     // Luminous Glacial-Blue Mist / Waterfall Cascades rising from the lower abyss!
     [-19, -11, 11, 19].forEach((mz) => {
-      const cascade = new THREE.Mesh(new THREE.PlaneGeometry(14, 28), matIceCyanGlow);
+      const cascade = makeUnitPlane(14, 28, matIceCyanGlow);
       cascade.position.set(-29, -3.5, mz);
       cascade.rotation.y = Math.PI / 2;
       arenaGroup.add(cascade);
@@ -2978,47 +3556,42 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     // Fiery Upper Haze Glow Band framing the top of Akaza's Arena
     [-14, 14].forEach((mz) => {
-      const fireHaze = new THREE.Mesh(new THREE.PlaneGeometry(24, 16), matAmberGlow);
+      const fireHaze = makeUnitPlane(24, 16, matAmberGlow);
       fireHaze.position.set(-32, 13.5, mz);
       fireHaze.rotation.y = Math.PI / 2;
       arenaGroup.add(fireHaze);
     });
 
     castleRoot.add(arenaGroup);
-    mergeStaticGroup(THREE, arenaGroup);
+    runSafeMerge(arenaGroup);
 
     // Akaza standing dead-center on his glowing 12-Point Snowflake Compass Needle (破壊殺・羅針)!
-    const akazaTex = new THREE.TextureLoader().load('/characters/akaza.png');
-    akazaTex.minFilter = THREE.LinearMipmapLinearFilter;
-    akazaTex.magFilter = THREE.LinearFilter;
-    akazaTex.generateMipmaps = true;
-
     const akazaH = 4.25;
     const akazaW = akazaH * (448 / 823);
-    const akazaMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(akazaW, akazaH),
-      makeAkazaCutoutMat(akazaTex)
-    );
+    const akazaMat = makeAkazaCutoutMat(null);
+    const akazaMesh = makeUnitPlane(akazaW, akazaH, akazaMat);
     // Compass sits at y = 0.06; rotate +PI/2 so Akaza faces +X toward the approaching camera!
     akazaMesh.position.set(0, 0.06 + akazaH * 0.5, 0);
     akazaMesh.rotation.y = Math.PI / 2;
+    akazaMesh.visible = false;
     arenaGroup.add(akazaMesh);
 
-    const akazaShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.85, 1.75),
-      new THREE.MeshBasicMaterial({
-        map: createContactShadowTex(),
-        transparent: true,
-        depthWrite: false,
-      })
-    );
+    loadCharacterTex('akaza', (tex) => {
+      akazaMat.uniforms.uMap.value = tex;
+      akazaMesh.visible = true;
+      triggerCutoutFade(akazaMat);
+    });
+
+    const akazaShadow = makeUnitPlane(2.85, 1.75, contactShadowMat);
     akazaShadow.rotation.x = -Math.PI / 2;
     akazaShadow.position.set(0, 0.075, 0);
     arenaGroup.add(akazaShadow);
 
+    arenaGroup.visible = visibleWingSet.has('submit');
+    lastVisMask = -1;
     arenaGroup.updateMatrixWorld(true);
     arenaGroup.matrixAutoUpdate = false;
-  })();
+  };
 
   // === COLOSSAL CENTRAL ATRIUM LANDMARK MEGASTRUCTURES ===
   (function buildCentralAtrium() {
@@ -3071,83 +3644,73 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     });
 
     castleRoot.add(atriumGroup);
-    mergeStaticGroup(THREE, atriumGroup);
+    runSafeMerge(atriumGroup);
+    atriumGroup.traverse((obj) => {
+      if (obj.isMesh && (obj.material === matAmberGlow || obj.material === matCrimsonGlow)) {
+        atriumGlowMeshes.push(obj);
+      }
+    });
+    bindRealmDissolve(atriumGroup, 'atrium');
     atriumGroup.updateMatrixWorld(true);
     atriumGroup.matrixAutoUpdate = false;
+    builtWings.atrium = true;
   })();
 
-  // === DYNAMIC SLIDING FUSUMA / SHOJI PORTAL DOORS AT EVERY WING TRANSITION ===
-  // Smoothly slide wide apart as the camera approaches so transitions feel architectural, never clipping!
-  // 1. Wing B Entrance (Architectural Sketch Shoji Doors)
-  createSlidingPortalGate(new THREE.Vector3(24.0, -100.0, -162.0), Math.PI / 2, {
-    width: 8.0,
-    height: 7.4,
-    frameMat: matWashiPlaster,
-    lintelMat: matDarkWood,
-    doorFaceMat: shojiMats[1],
-    seamGlowMat: matSketchRoseGlow,
-    openDist: 24,
-    fullOpenDist: 10,
-    wingTags: ['A', 'B'],
-  });
+  function ensureWingBuilt(wingId) {
+    if (isDisposed()) return;
+    if (builtWings[wingId]) return;
+    const builder = wingBuilders[wingId];
+    if (!builder) return;
+    builtWings[wingId] = true;
+    const idx = pendingWings.indexOf(wingId);
+    if (idx !== -1) pendingWings.splice(idx, 1);
+    builder();
+    if (realmGroups[wingId]) {
+      bindRealmDissolve(realmGroups[wingId], wingId);
+      realmGroups[wingId].visible = realmFadeProgress[wingId] > 0.001;
+    }
+  }
 
-  // 2. Wing C Entrance (Doma's Midnight Frost-Teal Sliding Doors opening onto the Lotus Pond!)
-  createSlidingPortalGate(new THREE.Vector3(104.0, -130.0, -141.0), 0, {
-    width: 8.2,
-    height: 7.6,
-    frameMat: matTempleDarkRoof,
-    lintelMat: matTempleEaveIce,
-    doorFaceMat: shojiMats[3],
-    seamGlowMat: matEmeraldGlow,
-    openDist: 24,
-    fullOpenDist: 10,
-    wingTags: ['B', 'C'],
-  });
+  function cancelPendingWingSchedule() {
+    if (wingQueueHandle == null) return;
+    if (wingQueueIsRic && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(wingQueueHandle);
+    } else if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(wingQueueHandle);
+    }
+    wingQueueHandle = null;
+  }
 
-  // 3. Doma's Temple Central Sanctuary Doors (part wide open so camera glides cleanly inside & rises!)
-  createSlidingPortalGate(new THREE.Vector3(104.0, -130.0, -78.5), 0, {
-    width: 8.6,
-    height: 10.8,
-    frameMat: matTempleDarkRoof,
-    lintelMat: matTempleVermilion,
-    doorFaceMat: shojiMats[4],
-    seamGlowMat: matAmberGlow,
-    openDist: 28,
-    fullOpenDist: 12,
-    wingTags: ['C', 'D'],
-  });
-
-  // 4. Wing D Entrance (Gold-Leaf Painted Fusuma Doors welcoming you into the Byobu Sanctuary!)
-  createSlidingPortalGate(new THREE.Vector3(85.5, -104.0, -66.0), Math.PI / 2, {
-    width: 8.8,
-    height: 7.8,
-    frameMat: matDarkWood,
-    lintelMat: matGoldLeaf,
-    doorFaceMat: matFusuma,
-    seamGlowMat: matAmberGlow,
-    openDist: 24,
-    fullOpenDist: 9,
-    wingTags: ['C', 'D'],
-  });
-
-  // 5. Wing D Exit -> Akaza's Arena (Ceremonial Crimson & Gold Fusuma Doors parting to unveil the Compass Arena!)
-  createSlidingPortalGate(new THREE.Vector3(4.0, -104.0, -66.0), Math.PI / 2, {
-    width: 9.0,
-    height: 7.8,
-    frameMat: matAkazaTimber,
-    lintelMat: matCrimsonLacquer,
-    doorFaceMat: matByobuWave,
-    seamGlowMat: matIceCyanGlow,
-    openDist: 15,
-    fullOpenDist: 5,
-    wingTags: ['D', 'submit'],
-  });
+  function scheduleNextWingBuild() {
+    if (isDisposed() || pendingWings.length === 0 || wingQueueHandle != null) return;
+    const step = () => {
+      wingQueueHandle = null;
+      if (isDisposed()) return;
+      while (pendingWings.length > 0) {
+        const nextId = pendingWings.shift();
+        if (!builtWings[nextId]) {
+          ensureWingBuilt(nextId);
+          break;
+        }
+      }
+      if (pendingWings.length > 0) {
+        scheduleNextWingBuild();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      wingQueueIsRic = true;
+      wingQueueHandle = window.requestIdleCallback(step, { timeout: 350 });
+    } else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      wingQueueIsRic = false;
+      wingQueueHandle = window.requestAnimationFrame(step);
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // 6. WING-THEMED 3D STACKED MANGA SECTION GATES (45° HALFTONE DISSOLVE!)
   // ---------------------------------------------------------------------------
   function makeCastleHalftoneMat(tex, opacityMult = 1.0, dotSize = 5.6) {
-    return new THREE.ShaderMaterial({
+    return trackMat(new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
         uDissolve: { value: 0.0 },
@@ -3162,7 +3725,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-    });
+    }));
   }
 
   const GATE_THEMES = {
@@ -3179,54 +3742,68 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   function drawSectionGateTex(ctx, w, h, layer, meta) {
     ctx.clearRect(0, 0, w, h);
     const cx = w / 2;
+    const sx = w / 1200;
+    const sy = h / 440;
+    const bx = Math.round(58 * sx);
+    const by = Math.round(48 * sy);
+    const bw = w - bx * 2;
+    const bh = h - by * 2;
     const theme = GATE_THEMES[meta.id] || GATE_THEMES.submit;
 
     if (layer !== 'front') {
       ctx.fillStyle = layer === 'accent' ? `#${theme.accentHex.toString(16).padStart(6, '0')}` : '#080305';
-      ctx.fillRect(58, 48, w - 116, h - 96);
+      ctx.fillRect(bx, by, bw, bh);
       return;
     }
 
     ctx.fillStyle = theme.bg;
-    ctx.fillRect(58, 48, w - 116, h - 96);
+    ctx.fillRect(bx, by, bw, bh);
 
-    ctx.lineWidth = 10;
+    ctx.lineWidth = Math.max(1, Math.round(10 * sx));
     ctx.strokeStyle = theme.border;
-    ctx.strokeRect(58, 48, w - 116, h - 96);
-    ctx.lineWidth = 3;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    const ix = Math.round(76 * sx);
+    const iy = Math.round(66 * sy);
+    ctx.lineWidth = Math.max(1, Math.round(3 * sx));
     ctx.strokeStyle = theme.inner;
-    ctx.strokeRect(76, 66, w - 152, h - 132);
+    ctx.strokeRect(ix, iy, w - ix * 2, h - iy * 2);
 
+    const hx = Math.round(98 * sx);
+    const hy = Math.round(120 * sy);
+    const hs = Math.round(88 * sx);
     ctx.fillStyle = theme.hankoBg;
-    ctx.fillRect(98, 120, 88, 88);
-    ctx.lineWidth = 4;
+    ctx.fillRect(hx, hy, hs, hs);
+    ctx.lineWidth = Math.max(1, Math.round(4 * sx));
     ctx.strokeStyle = theme.border;
-    ctx.strokeRect(98, 120, 88, 88);
+    ctx.strokeRect(hx, hy, hs, hs);
     ctx.fillStyle = theme.hankoFg;
-    ctx.font = '700 52px serif';
+    ctx.font = `700 ${Math.round(52 * sx)}px serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(meta.kanji, 142, 165);
+    ctx.fillText(meta.kanji, hx + hs * 0.5, hy + hs * 0.5 + 1);
 
-    const textCenterX = cx + 44;
-    const maxTextW = w - 340;
+    const textCenterX = cx + Math.round(44 * sx);
+    const maxTextW = w - Math.round(340 * sx);
 
-    ctx.font = `700 24px ${monoFont}`;
+    ctx.font = `700 ${Math.round(24 * sx)}px ${monoFont}`;
     ctx.fillStyle = theme.eyebrow;
     ctx.textAlign = 'center';
-    ctx.fillText(`${meta.code} // ${meta.corridorName}`, textCenterX, 128, maxTextW);
+    ctx.fillText(`${meta.code} // ${meta.corridorName}`, textCenterX, Math.round(128 * sy), maxTextW);
 
-    ctx.font = `900 56px ${displayFont}`;
+    ctx.font = `900 ${Math.round(56 * sx)}px ${displayFont}`;
     ctx.fillStyle = theme.title;
-    ctx.fillText(meta.title.toUpperCase(), textCenterX, 218, maxTextW);
+    ctx.fillText(meta.title.toUpperCase(), textCenterX, Math.round(218 * sy), maxTextW);
 
-    ctx.font = `700 22px ${monoFont}`;
+    ctx.font = `700 ${Math.round(22 * sx)}px ${monoFont}`;
     ctx.fillStyle = theme.sub;
-    ctx.fillText(meta.subtitle.toUpperCase(), textCenterX, 302, maxTextW);
+    ctx.fillText(meta.subtitle.toUpperCase(), textCenterX, Math.round(302 * sy), maxTextW);
   }
 
   const sectionGates = [];
-  const SECTION_GATE_BOUNDS = [58 / 1200, 48 / 440, (1200 - 58) / 1200, (440 - 48) / 440];
+  const SECTION_GATE_W = 768;
+  const SECTION_GATE_H = 280;
+  const SECTION_GATE_BOUNDS = [37 / 768, 31 / 280, (768 - 37) / 768, (280 - 31) / 280];
   let sharedGateGeo = null;
 
   function create3DSectionGate(sectionId, pos, yaw) {
@@ -3241,21 +3818,23 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       sharedGateGeo = new THREE.PlaneGeometry(5.1, 1.85);
     }
     const geo = sharedGateGeo;
-    const texFront = createCanvasTex(1200, 440, (c, w, h) => drawSectionGateTex(c, w, h, 'front', meta));
+    const texFront = trackProcTex(
+      createCanvasTex(SECTION_GATE_W, SECTION_GATE_H, (c, w, h) => drawSectionGateTex(c, w, h, 'front', meta))
+    );
     texFront.anisotropy = 1;
 
     const matFront = makeCastleHalftoneMat(texFront, 1.0, 5.6);
     const matMid = makeSolidHalftoneMat
-      ? makeSolidHalftoneMat(theme.accentHex, 0.95, 6.0, SECTION_GATE_BOUNDS)
+      ? trackMat(makeSolidHalftoneMat(theme.accentHex, 0.95, 6.0, SECTION_GATE_BOUNDS))
       : makeCastleHalftoneMat(
-          createCanvasTex(1200, 440, (c, w, h) => drawSectionGateTex(c, w, h, 'accent', meta)),
+          trackProcTex(createCanvasTex(SECTION_GATE_W, SECTION_GATE_H, (c, w, h) => drawSectionGateTex(c, w, h, 'accent', meta))),
           0.95,
           6.0
         );
     const matBack = makeSolidHalftoneMat
-      ? makeSolidHalftoneMat(0x080305, 0.92, 6.4, SECTION_GATE_BOUNDS)
+      ? trackMat(makeSolidHalftoneMat(0x080305, 0.92, 6.4, SECTION_GATE_BOUNDS))
       : makeCastleHalftoneMat(
-          createCanvasTex(1200, 440, (c, w, h) => drawSectionGateTex(c, w, h, 'shadow', meta)),
+          trackProcTex(createCanvasTex(SECTION_GATE_W, SECTION_GATE_H, (c, w, h) => drawSectionGateTex(c, w, h, 'shadow', meta))),
           0.92,
           6.4
         );
@@ -3272,6 +3851,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     meshFront.renderOrder = 12;
 
     group.add(meshBack, meshMid, meshFront);
+    group.visible = false;
     castleRoot.add(group);
 
     sectionGates.push({
@@ -3284,7 +3864,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   }
 
   function buildSectionGates() {
-    if (isDisposedRef && isDisposedRef.current) return;
+    if (isDisposed()) return;
     create3DSectionGate('B', new THREE.Vector3(31.5, -97.6, -162), -Math.PI / 2);
     create3DSectionGate('C', new THREE.Vector3(104, -127.6, -132.5), Math.PI);
     create3DSectionGate('D', new THREE.Vector3(76.5, -101.6, -66), Math.PI / 2);
@@ -3298,7 +3878,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   }
 
   // ---------------------------------------------------------------------------
-  // 7. ADAPTIVE DRIFTING PARTICLES (Embers -> Graphite Flecks -> Lotus Frost -> Ice Sparks!)
+  // 7. ADAPTIVE DRIFTING PARTICLES (GPU-Simulated Embers -> Graphite Flecks -> Lotus Frost -> Ice Sparks!)
   // ---------------------------------------------------------------------------
   const EMBER_COUNT = perfTier && perfTier.emberCount ? perfTier.emberCount : 240;
   const emberShape = new THREE.Shape();
@@ -3309,35 +3889,104 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   emberShape.closePath();
 
   const emberGeo = new THREE.ShapeGeometry(emberShape, 1);
-  const emberMat = new THREE.MeshBasicMaterial({
-    color: 0xffc05c,
+  const emberOffsets = new Float32Array(EMBER_COUNT * 3);
+  const emberVelPhase = new Float32Array(EMBER_COUNT * 4);
+  const emberRotScale = new Float32Array(EMBER_COUNT * 4);
+
+  for (let i = 0; i < EMBER_COUNT; i++) {
+    emberOffsets[i * 3] = (Math.random() - 0.5) * 46;
+    emberOffsets[i * 3 + 1] = (Math.random() - 0.5) * 28;
+    emberOffsets[i * 3 + 2] = (Math.random() - 0.5) * 46;
+
+    emberVelPhase[i * 4] = (0.012 + Math.random() * 0.022) * 60.0;
+    emberVelPhase[i * 4 + 1] = (Math.random() - 0.5) * 0.05 * 60.0;
+    emberVelPhase[i * 4 + 2] = (Math.random() - 0.5) * 0.05 * 60.0;
+    emberVelPhase[i * 4 + 3] = Math.random() * Math.PI * 2;
+
+    emberRotScale[i * 4] = Math.random() * Math.PI * 2;
+    emberRotScale[i * 4 + 1] = Math.random() * Math.PI * 2;
+    emberRotScale[i * 4 + 2] = Math.random() * Math.PI * 2;
+    emberRotScale[i * 4 + 3] = 0.65 + Math.random() * 1.15;
+  }
+
+  emberGeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(emberOffsets, 3));
+  emberGeo.setAttribute('aVelPhase', new THREE.InstancedBufferAttribute(emberVelPhase, 4));
+  emberGeo.setAttribute('aRotScale', new THREE.InstancedBufferAttribute(emberRotScale, 4));
+
+  const emberCamPos = new THREE.Vector3();
+  const emberMat = trackMat(new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: castleUniforms.uTime,
+      uCameraPos: { value: emberCamPos },
+      uColor: { value: currentEmberColor },
+      uFogColor: castleUniforms.uFogColor,
+      uFogDensitySq: castleUniforms.uFogDensitySq,
+      uOpacity: { value: 0.85 },
+    },
+    vertexShader: `
+      attribute vec3 aOffset;
+      attribute vec4 aVelPhase;
+      attribute vec4 aRotScale;
+
+      uniform float uTime;
+      uniform vec3 uCameraPos;
+
+      varying float vFogDepth;
+
+      vec3 rotateXYZ(vec3 p, vec3 r) {
+        float cx = cos(r.x), sx = sin(r.x);
+        float cy = cos(r.y), sy = sin(r.y);
+        float cz = cos(r.z), sz = sin(r.z);
+        vec3 p1 = vec3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
+        vec3 p2 = vec3(p1.x * cy + p1.z * sy, p1.y, -p1.x * sy + p1.z * cy);
+        return vec3(p2.x, p2.y * cx - p2.z * sx, p2.y * sx + p2.z * cx);
+      }
+
+      void main() {
+        float vy = aVelPhase.x;
+        float vrx = aVelPhase.y;
+        float vry = aVelPhase.z;
+        float phase = aVelPhase.w;
+
+        float s = aRotScale.w * (0.75 + 0.25 * sin(uTime * 3.0 + phase));
+        vec3 rot = vec3(aRotScale.x + vrx * uTime, aRotScale.y + vry * uTime, aRotScale.z);
+        vec3 localPos = rotateXYZ(position * s, rot);
+
+        float wrappedY = mod(aOffset.y + 14.0 + vy * uTime, 28.0) - 14.0;
+        vec3 worldCenter = vec3(
+          uCameraPos.x + aOffset.x + sin(uTime * 0.9 + phase) * 0.9,
+          uCameraPos.y + wrappedY,
+          uCameraPos.z + aOffset.z + cos(uTime * 0.75 + phase) * 0.9
+        );
+
+        vec4 mvPos = viewMatrix * vec4(worldCenter + localPos, 1.0);
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform vec3 uFogColor;
+      uniform float uFogDensitySq;
+      uniform float uOpacity;
+
+      varying float vFogDepth;
+
+      void main() {
+        float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+        vec3 col = mix(uColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
+        gl_FragColor = vec4(col, uOpacity);
+      }
+    `,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.85,
     depthWrite: false,
-  });
+  }));
+
   const emberMesh = new THREE.InstancedMesh(emberGeo, emberMat, EMBER_COUNT);
   emberMesh.frustumCulled = false;
   emberMesh.userData.dynamic = true;
   castleRoot.add(emberMesh);
-
-  const emberData = [];
-  const eDummy = new THREE.Object3D();
-  for (let i = 0; i < EMBER_COUNT; i++) {
-    emberData.push({
-      ox: (Math.random() - 0.5) * 46,
-      oy: (Math.random() - 0.5) * 28,
-      oz: (Math.random() - 0.5) * 46,
-      vy: 0.012 + Math.random() * 0.022,
-      rx: Math.random() * Math.PI * 2,
-      ry: Math.random() * Math.PI * 2,
-      rz: Math.random() * Math.PI * 2,
-      vrx: (Math.random() - 0.5) * 0.05,
-      vry: (Math.random() - 0.5) * 0.05,
-      scale: 0.65 + Math.random() * 1.15,
-      phase: Math.random() * Math.PI * 2,
-    });
-  }
 
   // ---------------------------------------------------------------------------
   // 8. CORRIDOR WALK PATHS + BIG SECTION-JUMP CAMERA CURVES
@@ -3348,36 +3997,42 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       end: new THREE.Vector3(0, -113.15, -51),
       dir: new THREE.Vector3(0, 0, -1),
       lookAhead: 12,
+      lookYOffset: 0.24,
     },
     A: {
       start: new THREE.Vector3(0, -113.15, -51),
       end: new THREE.Vector3(0, -113.15, -138),
       dir: new THREE.Vector3(0, 0, -1),
       lookAhead: 12,
+      lookYOffset: 0.24,
     },
     B: {
       start: new THREE.Vector3(26, -98.15, -162),
       end: new THREE.Vector3(80, -98.15, -162),
       dir: new THREE.Vector3(1, 0, 0),
       lookAhead: 12,
+      lookYOffset: 0.24,
     },
     C: {
       start: new THREE.Vector3(104, -128.15, -138),
       end: new THREE.Vector3(104, -128.15, -94),
       dir: new THREE.Vector3(0, 0, 1),
       lookAhead: 14,
+      lookYOffset: 0.55,
     },
     D: {
       start: new THREE.Vector3(82, -102.15, -66),
       end: new THREE.Vector3(14, -102.15, -66),
       dir: new THREE.Vector3(-1, 0, 0),
       lookAhead: 12,
+      lookYOffset: 0.24,
     },
     submit: {
       start: new THREE.Vector3(-12, -93.8, -66),
       end: new THREE.Vector3(-18.5, -93.8, -66),
       dir: new THREE.Vector3(-1, 0, 0),
       lookAhead: 15,
+      lookYOffset: -0.25,
     },
   };
 
@@ -3462,7 +4117,29 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   const _upVec = new THREE.Vector3(0, 1, 0);
   const _zAxis = new THREE.Vector3(0, 0, 1);
 
-  function evaluateCastleState(u, elapsedTime) {
+  const _castleStateOut = {
+    position: _tmpPos,
+    quaternion: _targetQuat,
+    fovBoost: 0,
+    activeStopIndex: -1,
+    activeDissolve: 1.0,
+    activePhase: 'idle',
+    activeDepthProgress: 0,
+    currentSectionId: 'intro',
+    isInSectionJump: false,
+    jumpFromSection: null,
+    jumpToSection: null,
+    jumpProgress: 0,
+  };
+
+  function ensureVisibleWingsBuilt() {
+    if (visibleWingSet.has('B')) ensureWingBuilt('B');
+    if (visibleWingSet.has('C')) ensureWingBuilt('C');
+    if (visibleWingSet.has('D')) ensureWingBuilt('D');
+    if (visibleWingSet.has('submit')) ensureWingBuilt('submit');
+  }
+
+  function evaluateCastleState(u, elapsedTime, isPhoneLayout = false) {
     const cu = clamp(u, 0, 1);
     let activeStopIndex = -1;
     let activeDissolve = 1.0;
@@ -3475,6 +4152,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     let jumpProgress = 0;
     let rollAngle = 0;
     let fovBoost = 0;
+    let sectionT = 0;
 
     let activeJump = null;
     for (let i = 0; i < CASTLE_JUMPS.length; i++) {
@@ -3504,18 +4182,26 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       }
 
       const jSpec = JUMP_CURVES[activeJump.id];
+      const fromCorridor = CORRIDORS[activeJump.fromSection];
+      const toCorridor = CORRIDORS[activeJump.toSection];
       jSpec.curve.getPoint(easeT, _tmpPos);
       jSpec.curve.getTangent(easeT, _tmpTangent).normalize();
 
-      const midWeight = Math.sin(easeT * Math.PI);
+      // sin^2(pi * easeT) has zero slope at both easeT = 0 and easeT = 1 (C1 smooth),
+      // eliminating the abrupt lock-on snap when entering or leaving a section corridor.
+      const sinT = Math.sin(easeT * Math.PI);
+      const midWeight = sinT * sinT;
       _tmpDir.copy(jSpec.fromDir).lerp(jSpec.toDir, easeT).normalize();
       _tmpDir.lerp(_tmpTangent, midWeight * 0.58).normalize();
 
-      _tmpLook.copy(_tmpPos).addScaledVector(_tmpDir, 14);
-      _tmpLook.y += Math.sin(easeT * Math.PI) * -1.2;
+      const lookAhead = THREE.MathUtils.lerp(fromCorridor.lookAhead, toCorridor.lookAhead, easeT);
+      const baseLookY = THREE.MathUtils.lerp(fromCorridor.lookYOffset, toCorridor.lookYOffset, easeT);
 
-      rollAngle = Math.sin(easeT * Math.PI) * 0.21 * jSpec.bankSign;
-      fovBoost = Math.sin(easeT * Math.PI) * 9.5;
+      _tmpLook.copy(_tmpPos).addScaledVector(_tmpDir, lookAhead);
+      _tmpLook.y += baseLookY + midWeight * -1.2;
+
+      rollAngle = midWeight * 0.21 * jSpec.bankSign;
+      fovBoost = midWeight * 9.5;
     } else {
       let stop = CASTLE_STOPS[0];
       for (let i = 0; i < CASTLE_STOPS.length; i++) {
@@ -3531,28 +4217,82 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       targetSketchBlend = stop.sectionId === 'B' ? 1.0 : 0.0;
 
       const cRange = sectionURanges[stop.sectionId];
-      const sectionT = clamp(
+      sectionT = clamp(
         (cu - cRange.startU) / Math.max(0.0001, cRange.endU - cRange.startU),
         0,
         1
       );
       const corridor = CORRIDORS[stop.sectionId];
       _tmpPos.lerpVectors(corridor.start, corridor.end, sectionT);
-      _tmpPos.y += Math.sin(elapsedTime * 1.45) * 0.04;
+      // Fade vertical bobbing smoothly to 0 at corridor ends & intro start so jump/descent handoffs never bob-snap
+      const bobIn = stop.sectionId === 'A' ? 1.0 : smoothstep(0.0, 0.10, sectionT);
+      const bobOut = stop.sectionId === 'intro' || stop.sectionId === 'submit' ? 1.0 : smoothstep(1.0, 0.90, sectionT);
+      _tmpPos.y += Math.sin(elapsedTime * 1.45) * 0.04 * bobIn * bobOut;
 
       _tmpLook.copy(_tmpPos).addScaledVector(corridor.dir, corridor.lookAhead);
-      if (stop.sectionId === 'C') {
-        // Gently frame Doma's Twin-Towered Temple rising across the lotus pond!
-        _tmpLook.y += 0.55;
-      } else if (stop.sectionId === 'submit') {
-        _tmpLook.y += -0.25;
-      } else {
-        _tmpLook.y += 0.24;
-      }
+      _tmpLook.y += corridor.lookYOffset;
 
       const localP = clamp((cu - stop.startU) / Math.max(0.0001, stop.endU - stop.startU), 0, 1);
 
-      if (stop.index === 0) {
+      if (isPhoneLayout) {
+        // Phone layouts: faster card dissolve & wider clear travel window between stops
+        // so users can see much more of the 3D Infinity Castle between questions.
+        if (stop.index === 0) {
+          if (localP <= 0.24) {
+            activeDissolve = 0;
+            activePhase = 'focused';
+            activeDepthProgress = 0;
+          } else if (localP < 0.44) {
+            const ex = clamp((localP - 0.24) / 0.20, 0, 1);
+            activeDissolve = ex;
+            activePhase = 'exiting';
+            activeDepthProgress = ex;
+          } else {
+            activeDissolve = 1;
+            activePhase = 'exiting';
+            activeDepthProgress = 1;
+          }
+        } else if (stop.index === CASTLE_STOPS.length - 1) {
+          if (localP < 0.56) {
+            activeDissolve = 1;
+            activePhase = 'entering';
+            activeDepthProgress = -1;
+          } else if (localP < 0.76) {
+            const en = clamp((0.76 - localP) / 0.20, 0, 1);
+            activeDissolve = en;
+            activePhase = 'entering';
+            activeDepthProgress = -en;
+          } else {
+            activeDissolve = 0;
+            activePhase = 'focused';
+            activeDepthProgress = 0;
+          }
+        } else {
+          if (localP < 0.24) {
+            activeDissolve = 1;
+            activePhase = 'entering';
+            activeDepthProgress = -1;
+          } else if (localP < 0.38) {
+            const en = clamp((0.38 - localP) / 0.14, 0, 1);
+            activeDissolve = en;
+            activePhase = 'entering';
+            activeDepthProgress = -en;
+          } else if (localP <= 0.62) {
+            activeDissolve = 0;
+            activePhase = 'focused';
+            activeDepthProgress = 0;
+          } else if (localP < 0.76) {
+            const ex = clamp((localP - 0.62) / 0.14, 0, 1);
+            activeDissolve = ex;
+            activePhase = 'exiting';
+            activeDepthProgress = ex;
+          } else {
+            activeDissolve = 1;
+            activePhase = 'exiting';
+            activeDepthProgress = 1;
+          }
+        }
+      } else if (stop.index === 0) {
         if (localP <= 0.62) {
           activeDissolve = 0;
           activePhase = 'focused';
@@ -3595,16 +4335,19 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
 
     activeSectionId = currentSectionId;
 
-    // Update active realm visibility set (clean Biwa room scoping -> zero cross-wing leaks!)
+    // Tighter Biwa room scoping (zero cross-wing leaks + minimal draw calls!)
     visibleWingSet.clear();
     if (activeJump) {
       visibleWingSet.add(activeJump.fromSection === 'intro' ? 'A' : activeJump.fromSection);
       visibleWingSet.add(activeJump.toSection === 'intro' ? 'A' : activeJump.toSection);
       if (activeJump.id === 'jump-A-B') visibleWingSet.add('atrium');
-    } else if (currentSectionId === 'intro' || currentSectionId === 'A') {
+    } else if (currentSectionId === 'intro') {
       visibleWingSet.add('A');
-      visibleWingSet.add('B');
       visibleWingSet.add('atrium');
+    } else if (currentSectionId === 'A') {
+      visibleWingSet.add('A');
+      visibleWingSet.add('atrium');
+      if (sectionT >= 0.65) visibleWingSet.add('B');
     } else if (currentSectionId === 'B') {
       visibleWingSet.add('B');
       visibleWingSet.add('atrium');
@@ -3612,11 +4355,11 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       visibleWingSet.add('C');
     } else if (currentSectionId === 'D') {
       visibleWingSet.add('D');
-      visibleWingSet.add('submit');
+      if (sectionT >= 0.72) visibleWingSet.add('submit');
     } else if (currentSectionId === 'submit') {
       visibleWingSet.add('submit');
-      visibleWingSet.add('D');
     }
+    ensureVisibleWingsBuilt();
 
     _lookMatrix.lookAt(_tmpPos, _tmpLook, _upVec);
     _targetQuat.setFromRotationMatrix(_lookMatrix);
@@ -3625,25 +4368,30 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       _targetQuat.multiply(_rollQuat);
     }
 
-    return {
-      position: _tmpPos,
-      quaternion: _targetQuat,
-      fovBoost,
-      activeStopIndex,
-      activeDissolve,
-      activePhase,
-      activeDepthProgress,
-      currentSectionId,
-      isInSectionJump,
-      jumpFromSection,
-      jumpToSection,
-      jumpProgress,
-    };
+    _castleStateOut.fovBoost = fovBoost;
+    _castleStateOut.activeStopIndex = activeStopIndex;
+    _castleStateOut.activeDissolve = activeDissolve;
+    _castleStateOut.activePhase = activePhase;
+    _castleStateOut.activeDepthProgress = activeDepthProgress;
+    _castleStateOut.currentSectionId = currentSectionId;
+    _castleStateOut.isInSectionJump = isInSectionJump;
+    _castleStateOut.jumpFromSection = jumpFromSection;
+    _castleStateOut.jumpToSection = jumpToSection;
+    _castleStateOut.jumpProgress = jumpProgress;
+    return _castleStateOut;
   }
 
   const _plungePos = new THREE.Vector3();
   const _plungeLook = new THREE.Vector3();
   const _plungeQuat = new THREE.Quaternion();
+  const _descentOut = {
+    position: _plungePos,
+    quaternion: _plungeQuat,
+    fovBoost: 0,
+    atmosphereBlend: 0,
+    belowStreet: false,
+    veilOpacity: 0,
+  };
 
   function evaluateDescentTransition(t) {
     const ct = clamp(t, 0, 1);
@@ -3651,10 +4399,9 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     activeSectionId = 'intro';
     visibleWingSet.clear();
     visibleWingSet.add('A');
-    visibleWingSet.add('B');
     visibleWingSet.add('atrium');
 
-    // Beat 1 (0.00..0.24): Biwa Summon — trapdoor materializes smoothly out of the asphalt + first shockwave
+    // Beat 1 (0.00..0.24): Biwa Summon - trapdoor materializes smoothly out of the asphalt + first shockwave
     const summonRaw = clamp(ct / 0.17, 0, 1);
     const summonScale = 0.04 + 0.96 * (1 - Math.pow(1 - summonRaw, 3));
     trapdoorGroup.scale.set(summonScale, 1, summonScale);
@@ -3677,8 +4424,6 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     trapdoorGroup.visible = ct < 0.58;
 
     // Camera Choreography (Simple & Calm):
-    // 1. Gentle poise over street as the Biwa trapdoor opens (0.00..0.35)
-    // 2. Smooth, level glide forward and down into the entrance (0.35..1.00)
     const glideT = smoothstep(0.28, 1.0, ct);
     const dropEase = glideT < 0.5
       ? 2 * glideT * glideT
@@ -3690,44 +4435,53 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const z = THREE.MathUtils.lerp(-39.2, -43.0, smoothstep(0.15, 0.85, ct));
     _plungePos.set(x, y, z);
 
-    // Keep camera level with only a very gentle downward tilt mid-descent,
-    // smoothly leveling out well before the intro window appears.
-    const gentleTilt = Math.sin(smoothstep(0.25, 0.90, ct) * Math.PI) * 2.2;
-    const lookY = y - gentleTilt + 0.18;
-    const lookZ = z - 12.0;
+    const tiltSin = Math.sin(smoothstep(0.25, 0.94, ct) * Math.PI);
+    const gentleTilt = tiltSin * tiltSin * 2.2;
+    const lookY = y - gentleTilt + CORRIDORS.intro.lookYOffset;
+    const lookZ = z - CORRIDORS.intro.lookAhead;
     _plungeLook.set(0, lookY, lookZ);
 
     _lookMatrix.lookAt(_plungePos, _plungeLook, _upVec);
     _plungeQuat.setFromRotationMatrix(_lookMatrix);
 
-    const fovBoost = Math.sin(smoothstep(0.30, 0.92, ct) * Math.PI) * 3.0;
+    const fovSin = Math.sin(smoothstep(0.30, 0.94, ct) * Math.PI);
+    const fovBoost = fovSin * fovSin * 3.0;
 
     // Warm Biwa radial veil peaks across the street-to-castle handoff
     const veilIn = smoothstep(0.38, 0.48, ct);
     const veilOut = 1.0 - smoothstep(0.52, 0.68, ct);
     const veilOpacity = clamp(veilIn * veilOut * 0.72, 0, 1);
 
-    return {
-      position: _plungePos,
-      quaternion: _plungeQuat,
-      fovBoost,
-      atmosphereBlend: smoothstep(0.36, 0.54, ct),
-      belowStreet: y < -0.18,
-      veilOpacity,
-    };
+    _descentOut.fovBoost = fovBoost;
+    _descentOut.atmosphereBlend = smoothstep(0.36, 0.54, ct);
+    _descentOut.belowStreet = y < -0.18;
+    _descentOut.veilOpacity = veilOpacity;
+    return _descentOut;
   }
 
   /**
    * Per-frame update for "Take On Me" sketch rotoscope blend, per-wing atmosphere/fog,
-   * swaying banners, floating lotus blossoms, Akaza's rotating compass mandala, and embers.
+   * dynamic portal doors, Nakime eye, section gates, and GPU ember camera tracking.
    */
   function updateCastleEffects(camera, elapsedTime, dt = 1 / 60, cardFocusAmt = 0) {
     castleUniforms.uTime.value = elapsedTime;
+    if (!castleRoot.visible) return;
+
     castleSkyDome.position.copy(camera.position);
-    renderer.getDrawingBufferSize(drawBufSize);
+    emberCamPos.copy(camera.position);
 
     const safeDt = typeof dt === 'number' && Number.isFinite(dt) ? dt : 1 / 60;
-    const step60 = Math.min(3, Math.max(0.1, safeDt * 60));
+
+    for (let i = pendingCutoutFades.length - 1; i >= 0; i--) {
+      const f = pendingCutoutFades[i];
+      f.progress = Math.min(1.0, f.progress + safeDt / f.duration);
+      const s = f.progress * f.progress * (3 - 2 * f.progress);
+      f.uniform.value = 1.0 - s;
+      if (f.progress >= 1.0) {
+        f.uniform.value = 0.0;
+        pendingCutoutFades.splice(i, 1);
+      }
+    }
 
     // 1. Smoothly blend "Take On Me" Sketch Map World factor & wing atmospheres
     const sketchRate = Math.min(1, safeDt * 6.5);
@@ -3748,25 +4502,57 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     castleUniforms.uAkazaSplit.value = currentAkazaSplit;
 
     // Keep Three.js scene background & fog synced in Castle mode (only when descent shaft is hidden!)
-    if (castleRoot.visible && !descentShaftGroup.visible) {
+    if (!descentShaftGroup.visible) {
       scene.background.copy(currentFogColor);
       if (scene.fog) scene.fog.color.copy(currentFogColor);
     }
-    emberMat.color.copy(currentEmberColor);
 
-    // 1B. Apply clean realm-scoped visibility (eliminates stray floating stairs/roofs across realms!)
-    if (realmGroups.A) realmGroups.A.visible = visibleWingSet.has('A');
-    if (realmGroups.B) realmGroups.B.visible = visibleWingSet.has('B');
-    if (realmGroups.C) realmGroups.C.visible = visibleWingSet.has('C');
-    if (realmGroups.D) realmGroups.D.visible = visibleWingSet.has('D');
-    if (realmGroups.submit) realmGroups.submit.visible = visibleWingSet.has('submit');
-    if (realmGroups.atrium) realmGroups.atrium.visible = visibleWingSet.has('atrium');
-    if (akazaCompassRing) akazaCompassRing.visible = visibleWingSet.has('submit');
+    // 1B. Smoothly halftone-fade realm wings in & out instead of 1-frame visibility popping!
+    ensureVisibleWingsBuilt();
+    for (let i = 0; i < REALM_IDS.length; i++) {
+      const id = REALM_IDS[i];
+      const grp = realmGroups[id];
+      if (!grp) continue;
+      const wantVis = visibleWingSet.has(id);
+      const cur = realmFadeProgress[id];
+      let next = cur;
+      if (wantVis && cur < 1.0) {
+        next = Math.min(1.0, cur + safeDt / 0.72);
+      } else if (!wantVis && cur > 0.0) {
+        next = Math.max(0.0, cur - safeDt / 0.55);
+      }
+      if (next !== cur) {
+        realmFadeProgress[id] = next;
+        const s = next * next * (3 - 2 * next);
+        realmDissolveUniforms[id].value = 1.0 - s;
+        if (realmShadowMats[id]) realmShadowMats[id].opacity = s;
+      }
+      grp.visible = next > 0.001;
+    }
+    if (akazaCompassRing) {
+      akazaCompassRing.visible = realmFadeProgress.submit > 0.001;
+    }
+
+    // Hide Kiriya + 3 Kasugai Crows when not in Sketch World, and Atrium glow halos when fully in Sketch World
+    const showSketchChars = currentSketchBlend >= 0.82;
+    if (kiriyaMesh) kiriyaMesh.visible = kiriyaReady && showSketchChars;
+    if (crowMeshes.length > 0) {
+      const showCrows = crowReady && showSketchChars;
+      for (let i = 0; i < crowMeshes.length; i++) {
+        crowMeshes[i].visible = showCrows;
+      }
+    }
+    const showAtriumGlows = currentSketchBlend <= 0.99;
+    for (let i = 0; i < atriumGlowMeshes.length; i++) {
+      atriumGlowMeshes[i].visible = showAtriumGlows;
+    }
 
     // 2. Smoothly slide Dynamic Portal Fusuma/Shoji Doors wide open as camera approaches!
     for (let i = 0; i < slidingPortalGates.length; i++) {
       const gate = slidingPortalGates[i];
-      const gateVisible = gate.wingTags.some((tag) => visibleWingSet.has(tag));
+      const tags = gate.wingTags;
+      const gateVisible =
+        visibleWingSet.has(tags[0]) || (tags.length > 1 && visibleWingSet.has(tags[1]));
       gate.group.visible = gateVisible;
       if (!gateVisible) continue;
       const dist = camera.position.distanceTo(gate.worldPos);
@@ -3780,34 +4566,14 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       gate.seamGlow.visible = gate.currentOpen < 0.85;
     }
 
-    // 3. Gently sway Hanging Calligraphy Banners
-    for (let i = 0; i < swayingBanners.length; i++) {
-      const sb = swayingBanners[i];
-      const showBanner = visibleWingSet.has(sb.wingTag);
-      sb.group.visible = showBanner;
-      if (showBanner) {
-        sb.group.rotation.x = Math.sin(elapsedTime * 1.4 + sb.phase) * 0.065;
-      }
-    }
-
-    // 4. Gently bob Floating Lotus Blossoms on Doma's Pond
-    const showLotuses = visibleWingSet.has('C');
-    for (let i = 0; i < floatingLotuses.length; i++) {
-      const fl = floatingLotuses[i];
-      fl.group.visible = showLotuses;
-      if (showLotuses) {
-        fl.group.position.y = fl.baseY + Math.sin(elapsedTime * 1.3 + fl.phase) * 0.045;
-        fl.group.rotation.y = fl.phase + elapsedTime * 0.08;
-      }
-    }
-
-    // 4. Slowly rotate Akaza's Glowing Compass Needle (破壊殺・羅針) Floor Mandala!
-    if (akazaCompassRing) {
+    // 3. Slowly rotate Akaza's Glowing Compass Needle (破壊殺・羅針) Floor Mandala!
+    if (akazaCompassRing && akazaCompassRing.visible && matAkazaCompass) {
       akazaCompassRing.rotation.z = elapsedTime * 0.14;
-      matAkazaCompass.opacity = 0.78 + 0.16 * Math.sin(elapsedTime * 2.2);
+      const submitVis = 1.0 - realmDissolveUniforms.submit.value;
+      matAkazaCompass.opacity = (0.78 + 0.16 * Math.sin(elapsedTime * 2.2)) * submitVis;
     }
 
-    // 4b. Smoothly open Nakime's Upper Rank Four (肆) eye as the camera approaches Wing IV's final sliding door!
+    // 4. Smoothly open Nakime's Upper Rank Four (肆) eye as the camera approaches Wing IV's final sliding door!
     if (nakimeEyeUniform && visibleWingSet.has('D')) {
       const distToNakime = camera.position.distanceTo(nakimeWorldPos);
       const rawOpen = clamp((23.0 - distToNakime) / 11.0, 0, 1);
@@ -3816,9 +4582,13 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       nakimeEyeUniform.value = nakimeEyeOpen;
     }
 
-    // 5. Update 3D Stacked Section Gates halftone dissolve
+    // 5. Update 3D Stacked Section Gates halftone dissolve (guarded by wing visibility!)
     for (let i = 0; i < sectionGates.length; i++) {
       const gate = sectionGates[i];
+      if (!visibleWingSet.has(gate.sectionId)) {
+        gate.group.visible = false;
+        continue;
+      }
       const toCamX = camera.position.x - gate.pos.x;
       const toCamY = camera.position.y - gate.pos.y;
       const toCamZ = camera.position.z - gate.pos.z;
@@ -3839,31 +4609,70 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
         }
       }
     }
-
-    // 6. Update drifting ambient particles around camera volume
-    const cx = camera.position.x;
-    const cy = camera.position.y;
-    const cz = camera.position.z;
-
-    for (let i = 0; i < EMBER_COUNT; i++) {
-      const e = emberData[i];
-      e.oy += e.vy * step60;
-      if (e.oy > 14) e.oy = -14;
-      e.rx += e.vrx * step60;
-      e.ry += e.vry * step60;
-
-      const wx = cx + e.ox + Math.sin(elapsedTime * 0.9 + e.phase) * 0.9;
-      const wy = cy + e.oy;
-      const wz = cz + e.oz + Math.cos(elapsedTime * 0.75 + e.phase) * 0.9;
-
-      eDummy.position.set(wx, wy, wz);
-      eDummy.rotation.set(e.rx, e.ry, e.rz);
-      eDummy.scale.setScalar(e.scale * (0.75 + 0.25 * Math.sin(elapsedTime * 3.0 + e.phase)));
-      eDummy.updateMatrix();
-      emberMesh.setMatrixAt(i, eDummy.matrix);
-    }
-    emberMesh.instanceMatrix.needsUpdate = true;
   }
+
+  function onResize() {
+    if (isDisposed()) return;
+    renderer.getDrawingBufferSize(drawBufSize);
+  }
+
+  function prepareForDescent(camera) {
+    if (isDisposed() || !camera) return;
+    try {
+      if (typeof renderer.compileAsync === 'function') {
+        const p = renderer.compileAsync(castleRoot, camera);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch {
+      // ignore shader compile prewarm errors
+    }
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cancelPendingWingSchedule();
+
+    scene.remove(castleRoot);
+    scene.remove(descentShaftGroup);
+
+    disposeSceneTree(castleRoot);
+    disposeSceneTree(descentShaftGroup);
+
+    for (let i = 0; i < SHARED_UNIT_GEOS.length; i++) {
+      try { SHARED_UNIT_GEOS[i].dispose(); } catch {}
+    }
+    for (let i = 0; i < cachedEdgeGeos.length; i++) {
+      try { cachedEdgeGeos[i].dispose(); } catch {}
+    }
+    if (sharedGateGeo) {
+      try { sharedGateGeo.dispose(); } catch {}
+    }
+    loadedCharTextures.forEach((tex) => {
+      try { tex.dispose(); } catch {}
+    });
+    loadedCharTextures.clear();
+
+    for (let i = 0; i < proceduralTextures.length; i++) {
+      const tex = proceduralTextures[i];
+      if (!tex) continue;
+      try { tex.dispose(); } catch {}
+      const img = tex.image;
+      if (img && typeof img.width === 'number' && typeof img.height === 'number' && 'getContext' in img) {
+        img.width = 0;
+        img.height = 0;
+      }
+    }
+    proceduralTextures.length = 0;
+
+    for (let i = 0; i < sharedMaterials.length; i++) {
+      try { sharedMaterials[i].dispose(); } catch {}
+    }
+    sharedMaterials.length = 0;
+  }
+
+  // Kick off progressive idle building for deferred wings ['B', 'C', 'D', 'submit']
+  scheduleNextWingBuild();
 
   return {
     castleRoot,
@@ -3871,5 +4680,8 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     evaluateCastleState,
     evaluateDescentTransition,
     updateCastleEffects,
+    onResize,
+    prepareForDescent,
+    dispose,
   };
 }

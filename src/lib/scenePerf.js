@@ -35,7 +35,6 @@ export function detectPerfTier() {
   const isMobile = isMobileUA || (coarsePointer && smallViewport);
   const viewportArea = window.innerWidth * window.innerHeight;
   const isPhoneSized = isMobile && viewportArea <= 550000;
-  const highDprPhone = isPhoneSized && (window.devicePixelRatio || 1) >= 1.75;
 
   const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 4;
   const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 4;
@@ -52,10 +51,10 @@ export function detectPerfTier() {
       tier,
       isMobile,
       reducedMotion,
-      maxDpr: isPhoneSized ? 2 : 1.5,
-      minDpr: highDprPhone ? 1.5 : 1.0,
-      antialias: isPhoneSized,
-      maxAnisotropy: isPhoneSized ? 4 : 2,
+      maxDpr: isPhoneSized ? 1.5 : 1.25,
+      minDpr: 1.0,
+      antialias: false,
+      maxAnisotropy: 2,
       petalCount: reducedMotion ? 40 : 60,
       emberCount: reducedMotion ? 45 : 70,
       fullVehicleEdges: false,
@@ -67,10 +66,10 @@ export function detectPerfTier() {
       tier,
       isMobile,
       reducedMotion,
-      maxDpr: isPhoneSized ? 2 : 1.75,
-      minDpr: highDprPhone ? 1.5 : 1.0,
+      maxDpr: 1.75,
+      minDpr: 1.0,
       antialias: true,
-      maxAnisotropy: isPhoneSized ? 4 : 2,
+      maxAnisotropy: isPhoneSized ? 2 : 4,
       petalCount: 110,
       emberCount: 130,
       fullVehicleEdges: false,
@@ -82,7 +81,7 @@ export function detectPerfTier() {
     isMobile,
     reducedMotion,
     maxDpr: 2,
-    minDpr: highDprPhone ? 1.5 : 1.0,
+    minDpr: 1.0,
     antialias: true,
     maxAnisotropy: 4,
     petalCount: 190,
@@ -148,7 +147,7 @@ export function createFpsWatchdog(renderer, initialDpr, onDprChange, minDpr = 1.
  * Normalizes a non-indexed BufferGeometry so mergeGeometries never fails due to
  * attribute mismatch (missing normal/uv or stray custom attributes).
  */
-function normalizeMeshGeoForMerge(THREE, rawGeo, matrixWorld, needUv) {
+function normalizeMeshGeoForMerge(THREE, rawGeo, matrixWorld, needUv, extraAttrs = []) {
   const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
   const posAttr = g.getAttribute('position');
   if (!posAttr || posAttr.count === 0) {
@@ -156,21 +155,37 @@ function normalizeMeshGeoForMerge(THREE, rawGeo, matrixWorld, needUv) {
     return null;
   }
 
+  // Strip any extra attributes not shared across all geometries in the bucket
+  const keep = { position: true, normal: true };
+  if (needUv) keep.uv = true;
+  for (let i = 0; i < extraAttrs.length; i++) {
+    keep[extraAttrs[i]] = true;
+  }
+  for (const name of Object.keys(g.attributes)) {
+    if (!keep[name]) g.deleteAttribute(name);
+  }
+
   g.applyMatrix4(matrixWorld);
 
   // If mirrored transform inverted winding, flip triangle order so normals & culling stay valid
   if (matrixWorld.determinant() < 0) {
-    const arr = posAttr.array;
-    for (let i = 0; i < posAttr.count; i += 3) {
-      const i1 = (i + 1) * 3;
-      const i2 = (i + 2) * 3;
-      for (let k = 0; k < 3; k++) {
-        const tmp = arr[i1 + k];
-        arr[i1 + k] = arr[i2 + k];
-        arr[i2 + k] = tmp;
+    for (const name of Object.keys(g.attributes)) {
+      if (name === 'normal') continue;
+      const attr = g.attributes[name];
+      if (!attr || !attr.array || !attr.itemSize) continue;
+      const itemSize = attr.itemSize;
+      const arr = attr.array;
+      for (let i = 0; i < posAttr.count; i += 3) {
+        const i1 = (i + 1) * itemSize;
+        const i2 = (i + 2) * itemSize;
+        for (let k = 0; k < itemSize; k++) {
+          const tmp = arr[i1 + k];
+          arr[i1 + k] = arr[i2 + k];
+          arr[i2 + k] = tmp;
+        }
       }
+      attr.needsUpdate = true;
     }
-    posAttr.needsUpdate = true;
     g.computeVertexNormals();
   } else if (!g.getAttribute('normal')) {
     g.computeVertexNormals();
@@ -181,11 +196,6 @@ function normalizeMeshGeoForMerge(THREE, rawGeo, matrixWorld, needUv) {
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
   }
 
-  // Strip any extra attributes not shared across all geometries in the bucket
-  const keep = needUv ? { position: true, normal: true, uv: true } : { position: true, normal: true };
-  for (const name of Object.keys(g.attributes)) {
-    if (!keep[name]) g.deleteAttribute(name);
-  }
   g.clearGroups();
   return g;
 }
@@ -278,27 +288,47 @@ export function mergeStaticGroup(THREE, rootGroup, options = {}) {
     return id;
   }
 
+  function getSpatialKey(obj) {
+    if (!getBucket) return 'all';
+    tmpPos.setFromMatrixPosition(obj.matrixWorld);
+    if (tmpPos.lengthSq() < 0.0001 && obj.geometry) {
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      if (obj.geometry.boundingBox) {
+        obj.geometry.boundingBox.getCenter(tmpPos);
+        tmpPos.applyMatrix4(obj.matrixWorld);
+      }
+    }
+    return getBucket(obj, tmpPos) || 'all';
+  }
+
   function bucketMeshes(list) {
     const buckets = new Map();
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
-      let spatialKey = 'all';
-      if (getBucket) {
-        tmpPos.setFromMatrixPosition(m.matrixWorld);
-        spatialKey = getBucket(m, tmpPos) || 'all';
+      const spatialKey = getSpatialKey(m);
+      const extraNames = [];
+      const attrs = m.geometry.attributes;
+      for (const name of Object.keys(attrs)) {
+        if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+          extraNames.push(name);
+        }
       }
-      const key = `${spatialKey}|${getMatKey(m.material)}|${m.renderOrder || 0}`;
+      extraNames.sort();
+      const attrSig = extraNames.join(',');
+      const noUv = Boolean(m.material.userData && m.material.userData.noUv);
+      const key = `${spatialKey}|${getMatKey(m.material)}|${m.renderOrder || 0}|${attrSig}`;
       let entry = buckets.get(key);
       if (!entry) {
         entry = {
           material: m.material,
           renderOrder: m.renderOrder || 0,
           meshes: [],
-          needUv: Boolean(m.material.map || m.material.isShaderMaterial),
+          needUv: Boolean(m.material.map || (m.material.isShaderMaterial && !noUv)),
+          extraAttrs: extraNames,
         };
         buckets.set(key, entry);
       }
-      if (!entry.needUv && m.geometry.getAttribute('uv')) {
+      if (!entry.needUv && !noUv && m.geometry.getAttribute('uv')) {
         entry.needUv = true;
       }
       entry.meshes.push(m);
@@ -316,7 +346,13 @@ export function mergeStaticGroup(THREE, rootGroup, options = {}) {
       for (let i = 0; i < entry.meshes.length; i++) {
         const m = entry.meshes[i];
         relMatrix.multiplyMatrices(invTargetMatrix, m.matrixWorld);
-        const norm = normalizeMeshGeoForMerge(THREE, m.geometry, relMatrix, entry.needUv);
+        const norm = normalizeMeshGeoForMerge(
+          THREE,
+          m.geometry,
+          relMatrix,
+          entry.needUv,
+          entry.extraAttrs
+        );
         if (norm) geos.push(norm);
       }
       if (geos.length === 0) return;
@@ -325,7 +361,6 @@ export function mergeStaticGroup(THREE, rootGroup, options = {}) {
       for (let i = 0; i < geos.length; i++) geos[i].dispose();
       if (!mergedGeo) return;
 
-      mergedGeo.computeBoundingBox();
       mergedGeo.computeBoundingSphere();
 
       const mergedMesh = new THREE.Mesh(mergedGeo, entry.material);
@@ -348,11 +383,7 @@ export function mergeStaticGroup(THREE, rootGroup, options = {}) {
     const buckets = new Map();
     for (let i = 0; i < list.length; i++) {
       const l = list[i];
-      let spatialKey = 'all';
-      if (getBucket) {
-        tmpPos.setFromMatrixPosition(l.matrixWorld);
-        spatialKey = getBucket(l, tmpPos) || 'all';
-      }
+      const spatialKey = getSpatialKey(l);
       const key = `${spatialKey}|${getMatKey(l.material)}|${l.renderOrder || 0}`;
       let entry = buckets.get(key);
       if (!entry) {
@@ -380,7 +411,6 @@ export function mergeStaticGroup(THREE, rootGroup, options = {}) {
       for (let i = 0; i < geos.length; i++) geos[i].dispose();
       if (!mergedGeo) return;
 
-      mergedGeo.computeBoundingBox();
       mergedGeo.computeBoundingSphere();
 
       const mergedLine = new THREE.LineSegments(mergedGeo, entry.material);
