@@ -17,8 +17,21 @@ const CASTLE_FOG_HEX = 0x14080a;
 const CASTLE_BG_HEX = 0x100608;
 
 export function initSakuraScene(THREE, canvas, callbacks = {}) {
-      const { onProgress, onOverworldThresholds, onApplyClick, onModeChange, onCastleFrame } = callbacks;
+      const {
+        onFirstFrame,
+        onProgress,
+        onOverworldThresholds,
+        onApplyClick,
+        onModeChange,
+        onCastleFrame,
+        onVeilOpacity,
+        initialExploreMode = false,
+        initialInteractionLocked = false,
+      } = callbacks;
+      let exploreMode = Boolean(initialExploreMode);
+      let interactionLocked = Boolean(initialInteractionLocked);
       const isDisposedRef = { current: false };
+      let didEmitFirstFrame = false;
       let rafId = 0;
       const perfTier = detectPerfTier();
 
@@ -100,6 +113,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const renderer = new THREE.WebGLRenderer({
         canvas,
         antialias: perfTier.antialias,
+        stencil: false,
         powerPreference: 'high-performance'
       });
       renderer.shadowMap.enabled = false;
@@ -107,11 +121,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const initW = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
       const initH = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
       renderer.setPixelRatio(initialDpr);
+      let lastAppliedDpr = initialDpr;
+      let lastSizedW = initW;
+      let lastSizedH = initH;
       renderer.setSize(initW, initH, false);
-      const fpsWatchdog = createFpsWatchdog(renderer, initialDpr, null, perfTier.minDpr);
+      const fpsWatchdog = createFpsWatchdog(
+        renderer,
+        initialDpr,
+        (nextDpr) => {
+          lastAppliedDpr = nextDpr;
+          if (castle && typeof castle.onResize === 'function') castle.onResize();
+        },
+        perfTier.minDpr
+      );
       const gpuMaxAniso = renderer.capabilities.getMaxAnisotropy();
       const maxAniso = Math.min(gpuMaxAniso, perfTier.maxAnisotropy);
-      const textAniso = Math.min(gpuMaxAniso, Math.max(maxAniso, 8));
+      const textAniso = Math.min(gpuMaxAniso, perfTier.tier === 'low' ? 2 : perfTier.tier === 'medium' ? 4 : 8);
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(THEMES.day.fogHex);
@@ -141,7 +166,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           varying vec3 vDir;
           void main() {
             vDir = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_Position = clipPos.xyww;
           }
         `,
         fragmentShader: `
@@ -176,12 +202,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
         `,
         side: THREE.BackSide,
+        depthTest: true,
         depthWrite: false,
         fog: false
       });
 
       const skyDome = new THREE.Mesh(new THREE.SphereGeometry(165, 32, 20), skyMat);
-      skyDome.renderOrder = -10;
+      skyDome.renderOrder = 5;
       scene.add(skyDome);
 
       // Twinkling Pinpoint Stars (Night only)
@@ -244,7 +271,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       const starField = new THREE.Points(starGeo, starMat);
       starField.visible = false;
-      starField.renderOrder = -8;
+      starField.renderOrder = 6;
       scene.add(starField);
 
       // Stylized Manga Moon + Halftone Halo (Night only)
@@ -286,7 +313,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       });
       const moonHalo = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), moonHaloMat);
       moonHalo.position.z = -0.3;
-      moonHalo.renderOrder = -7;
+      moonHalo.renderOrder = 7;
       moonGroup.add(moonHalo);
 
       const moonDiscMat = new THREE.ShaderMaterial({
@@ -330,7 +357,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         fog: false
       });
       const moonDisc = new THREE.Mesh(new THREE.CircleGeometry(6.6, 48), moonDiscMat);
-      moonDisc.renderOrder = -6;
+      moonDisc.renderOrder = 8;
       moonGroup.add(moonDisc);
       scene.add(moonGroup);
 
@@ -387,7 +414,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         void main() {
           vec3 N = normalize(vWorldNormal);
-          float NdotL = dot(N, normalize(uLightDir));
+          float NdotL = dot(N, uLightDir);
           float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
 
           vec3 litBase = uBaseColor * uAmbientTint;
@@ -432,6 +459,111 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
           gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      const archBatchedVert = `
+        attribute vec3 aBaseColor;
+        attribute vec3 aHatchParams;
+
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+        varying float vFogDepth;
+        varying vec3 vBaseColor;
+        varying vec3 vHatchParams;
+
+        void main() {
+          vUv = uv;
+          vBaseColor = aBaseColor;
+          vHatchParams = aHatchParams;
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          vec4 mvPos = viewMatrix * worldPos;
+          vFogDepth = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `;
+
+      const archBatchedFrag = `
+        uniform vec3 uInkColor;
+        uniform vec3 uAmbientTint;
+        uniform vec3 uShadowTint;
+        uniform vec3 uLightDir;
+        uniform vec3 uFogColor;
+        uniform float uFogDensitySq;
+        uniform float uNightFactor;
+
+        varying vec3 vWorldNormal;
+        varying vec2 vUv;
+        varying float vFogDepth;
+        varying vec3 vBaseColor;
+        varying vec3 vHatchParams;
+
+        ${halftoneGLSL}
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          float NdotL = dot(N, uLightDir);
+          float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
+
+          vec3 litBase = vBaseColor * uAmbientTint;
+          float shadowAmt = smoothstep(0.76, 0.16, light);
+          float dotMask = screenHalftone(vHatchParams.z, shadowAmt * 0.50);
+
+          vec3 darkTone = mix(litBase, uShadowTint, mix(0.72, 0.84, uNightFactor));
+          vec3 col = mix(litBase, darkTone, dotMask * 0.78);
+
+          if (light < 0.26) {
+            col = mix(col, uShadowTint, mix(0.36, 0.54, uNightFactor));
+          }
+
+          float hatchMode = vHatchParams.x;
+          float hatchScale = vHatchParams.y;
+          if (hatchMode > 0.5 && hatchMode < 1.5) {
+            float vLine = abs(fract(vUv.x * hatchScale) - 0.5);
+            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40);
+          } else if (hatchMode >= 1.5 && hatchMode < 2.5) {
+            float hLine = abs(fract(vUv.y * hatchScale) - 0.5);
+            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48);
+          } else if (hatchMode >= 2.5 && hatchMode < 3.5) {
+            float sLine = abs(fract(vUv.y * hatchScale) - 0.5);
+            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52);
+          } else if (hatchMode >= 3.5) {
+            float row = floor(vUv.y * hatchScale);
+            float hLine = abs(fract(vUv.y * hatchScale) - 0.5);
+            float vLine = abs(fract(vUv.x * (hatchScale * 0.48) + mod(row, 2.0) * 0.5) - 0.5);
+            float mortar = max(smoothstep(0.07, 0.025, hLine), smoothstep(0.055, 0.02, vLine));
+            col = mix(col, uInkColor, mortar * 0.34);
+          }
+
+          if (uNightFactor > 0.5) {
+            float upRim = smoothstep(0.35, 0.95, N.y);
+            col += vec3(0.09, 0.08, 0.14) * upRim * uNightFactor;
+          } else {
+            float warmRim = smoothstep(0.35, 0.95, NdotL);
+            col += vec3(0.04, 0.024, 0.008) * warmRim;
+          }
+
+          float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      const sakuraVert = `
+        varying vec3 vWorldNormal;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+        varying float vFogDepth;
+
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          vec4 mvPos = viewMatrix * worldPos;
+          vViewNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          vFogDepth = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
         }
       `;
 
@@ -484,6 +616,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform float uNightFactor;
         uniform float uSpecStrength;
         uniform float uDotScale;
+        uniform float uDissolve;
 
         varying vec3 vWorldNormal;
         varying vec3 vViewNormal;
@@ -493,9 +626,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ${halftoneGLSL}
 
         void main() {
+          if (uDissolve >= 0.995) discard;
+          if (uDissolve > 0.004) {
+            vec2 sc = gl_FragCoord.xy / 5.8;
+            float c45 = 0.70710678;
+            vec2 rot = vec2(sc.x * c45 - sc.y * c45, sc.x * c45 + sc.y * c45);
+            float dist = length(fract(rot) - 0.5);
+            float radius = mix(0.82, 0.0, uDissolve);
+            if (dist > radius) discard;
+          }
           vec3 N = normalize(vWorldNormal);
-          vec3 L = normalize(uLightDir);
-          float NdotL = dot(N, L);
+          float NdotL = dot(N, uLightDir);
           float light = clamp(NdotL * 0.54 + 0.52, 0.0, 1.0);
 
           vec3 litBase = uBaseColor * mix(uAmbientTint, vec3(0.68, 0.72, 0.88), uNightFactor * 0.45);
@@ -511,7 +652,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           // Crisp anime/manga cel specular highlight streak on painted body & glass
           vec3 Vn = normalize(vViewNormal);
           vec3 Vd = normalize(vViewDir);
-          vec3 H = normalize(L + Vd);
+          vec3 H = normalize(uLightDir + Vd);
           float spec = pow(max(dot(N, H), 0.0), 22.0);
           float specStep = smoothstep(0.42, 0.50, spec) * uSpecStrength;
           vec3 specCol = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.88, 0.68), uNightFactor);
@@ -547,7 +688,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         void main() {
           vec3 N = normalize(vWorldNormal);
-          float NdotL = dot(N, normalize(uLightDir));
+          float NdotL = dot(N, uLightDir);
           float light = clamp(NdotL * 0.55 + 0.52, 0.0, 1.0);
 
           vec3 col;
@@ -592,6 +733,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform float uUseSolid;
         uniform vec3 uSolidColor;
         uniform vec4 uSolidBounds;
+        uniform float uUseTint;
+        uniform vec3 uTintColor;
 
         varying vec2 vUv;
 
@@ -609,7 +752,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           } else {
             vec4 tex = texture2D(uMap, vUv, -0.55);
             if (tex.a < 0.02) discard;
-            rgb = tex.rgb;
+            rgb = uUseTint > 0.5 ? uTintColor : tex.rgb;
             baseAlpha = tex.a;
           }
 
@@ -667,7 +810,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide
+        side: THREE.FrontSide
       });
 
       const lightPoolMat = new THREE.ShaderMaterial({
@@ -697,7 +840,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         blending: THREE.AdditiveBlending
       });
 
-      function makeSoftGlowMat(colorHex, maxAlpha = 0.36) {
+      function makeSoftGlowMat(colorHex, maxAlpha = 0.36, side = THREE.DoubleSide) {
         return new THREE.ShaderMaterial({
           uniforms: {
             uColor: { value: new THREE.Color(colorHex) },
@@ -725,17 +868,40 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide
+          side
         });
       }
 
-      const matWarmWinGlow = makeSoftGlowMat(0xffc966, 0.34);
-      const matLanternGlow = makeSoftGlowMat(0xffa83e, 0.54);
-      const matRedBeaconGlow = makeSoftGlowMat(0xff4238, 0.64);
-      const matVendingGlow = makeSoftGlowMat(0xffe6b3, 0.34);
+      const matWarmWinGlow = makeSoftGlowMat(0xffc966, 0.34, THREE.FrontSide);
+      const matLanternGlow = makeSoftGlowMat(0xffa83e, 0.54, THREE.DoubleSide);
+      const matRedBeaconGlow = makeSoftGlowMat(0xff4238, 0.64, THREE.DoubleSide);
+      const matVendingGlow = makeSoftGlowMat(0xffe6b3, 0.34, THREE.FrontSide);
 
-      function makeArchMat(baseHex, hatchMode = 0, hatchScale = 18, dotScale = 5.2) {
-        return new THREE.ShaderMaterial({
+      const unbatchedArchMats = new Set();
+      const batchedArchUniforms = {
+        uInkColor: sharedUniforms.uInkColor,
+        uAmbientTint: sharedUniforms.uAmbientTint,
+        uShadowTint: sharedUniforms.uShadowTint,
+        uLightDir: sharedUniforms.uLightDir,
+        uFogColor: sharedUniforms.uFogColor,
+        uFogDensitySq: sharedUniforms.uFogDensitySq,
+        uNightFactor: sharedUniforms.uNightFactor
+      };
+      const batchedArchMatFront = new THREE.ShaderMaterial({
+        uniforms: batchedArchUniforms,
+        vertexShader: archBatchedVert,
+        fragmentShader: archBatchedFrag
+      });
+      const batchedArchMatDouble = new THREE.ShaderMaterial({
+        uniforms: batchedArchUniforms,
+        vertexShader: archBatchedVert,
+        fragmentShader: archBatchedFrag,
+        side: THREE.DoubleSide
+      });
+
+      function makeArchMat(baseHex, hatchMode = 0, hatchScale = 18, dotScale = 5.2, opts = {}) {
+        const doubleSide = Boolean(opts && opts.doubleSide);
+        const mat = new THREE.ShaderMaterial({
           uniforms: {
             uBaseColor: { value: new THREE.Color(baseHex) },
             uInkColor: sharedUniforms.uInkColor,
@@ -750,11 +916,77 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uDotScale: { value: dotScale }
           },
           vertexShader: commonVert,
-          fragmentShader: archFrag
+          fragmentShader: archFrag,
+          side: doubleSide ? THREE.DoubleSide : THREE.FrontSide
         });
+        mat.userData.archBatch = {
+          color: new THREE.Color(baseHex),
+          hatchMode,
+          hatchScale,
+          dotScale,
+          doubleSide
+        };
+        mat.userData.noUv = hatchMode === 0;
+        unbatchedArchMats.add(mat);
+        return mat;
       }
 
-      function makeVehicleMat(baseHex, specStrength = 0.5, dotScale = 4.6) {
+      function bakeArchMaterialsForMerge(rootGroup) {
+        const replacedGeos = new Set();
+        const walk = (obj) => {
+          if (obj !== rootGroup && obj.userData && obj.userData.dynamic) return;
+          if (obj.isInstancedMesh) return;
+          if (obj.isMesh && obj.geometry && obj.material && !Array.isArray(obj.material)) {
+            const batch = obj.material.userData && obj.material.userData.archBatch;
+            if (batch) {
+              const oldGeo = obj.geometry;
+              const posAttr = oldGeo.getAttribute('position');
+              if (posAttr && posAttr.count > 0) {
+                const geo = oldGeo.clone();
+                const count = posAttr.count;
+                const colorArr = new Float32Array(count * 3);
+                const hatchArr = new Float32Array(count * 3);
+                const r = batch.color.r;
+                const g = batch.color.g;
+                const b = batch.color.b;
+                const hm = batch.hatchMode;
+                const hs = batch.hatchScale;
+                const ds = batch.dotScale;
+                for (let i = 0; i < count; i++) {
+                  const idx = i * 3;
+                  colorArr[idx] = r;
+                  colorArr[idx + 1] = g;
+                  colorArr[idx + 2] = b;
+                  hatchArr[idx] = hm;
+                  hatchArr[idx + 1] = hs;
+                  hatchArr[idx + 2] = ds;
+                }
+                geo.setAttribute('aBaseColor', new THREE.BufferAttribute(colorArr, 3));
+                geo.setAttribute('aHatchParams', new THREE.BufferAttribute(hatchArr, 3));
+                obj.geometry = geo;
+                obj.material = batch.doubleSide ? batchedArchMatDouble : batchedArchMatFront;
+                replacedGeos.add(oldGeo);
+              }
+            }
+          }
+          for (let i = 0; i < obj.children.length; i++) {
+            walk(obj.children[i]);
+          }
+        };
+        walk(rootGroup);
+
+        if (replacedGeos.size > 0) {
+          const remainingGeos = new Set();
+          rootGroup.traverse((o) => {
+            if (o.geometry) remainingGeos.add(o.geometry);
+          });
+          replacedGeos.forEach((g) => {
+            if (!remainingGeos.has(g)) g.dispose();
+          });
+        }
+      }
+
+      function makeVehicleMat(baseHex, specStrength = 0.5, dotScale = 4.6, dissolveUniform = null) {
         return new THREE.ShaderMaterial({
           uniforms: {
             uBaseColor: { value: new THREE.Color(baseHex) },
@@ -766,7 +998,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uFogDensitySq: sharedUniforms.uFogDensitySq,
             uNightFactor: sharedUniforms.uNightFactor,
             uSpecStrength: { value: specStrength },
-            uDotScale: { value: dotScale }
+            uDotScale: { value: dotScale },
+            uDissolve: dissolveUniform || { value: 0.0 }
           },
           vertexShader: commonVert,
           fragmentShader: vehicleFrag
@@ -784,8 +1017,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const matStone = makeArchMat(0xd8cab6, 0, 1, 5.2);
       const matRoof = makeArchMat(0x4c403c, 2, 15, 4.6);
       const matTerracottaRoof = makeArchMat(0x9b5a49, 2, 15, 4.7);
-      const matCorrugated = makeArchMat(0xe2d4be, 1, 22, 4.9);
-      const matCorrugatedDark = makeArchMat(0x9a897a, 1, 24, 4.8);
       const matBark = makeArchMat(0x4c3a32, 0, 1, 4.8);
       const matPole = makeArchMat(0xe6dac6, 0, 1, 5.2);
       const matMetalArm = makeArchMat(0x887d76, 0, 1, 5.2);
@@ -816,17 +1047,24 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const matMirrorOrange = makeArchMat(0xd97343, 0, 1, 4.9);
 
       // AE86 Vehicle Materials (Panda Trueno White & Charcoal Two-Tone in Newspaper Halftone!)
-      const matAE86Paint = makeVehicleMat(0xf7f1e3, 0.72, 4.6);
-      const matAE86SecondPaint = makeVehicleMat(0x302926, 0.42, 4.6);
-      const matAE86Black = makeVehicleMat(0x3a322e, 0.30, 4.8);
-      const matAE86Windows = makeVehicleMat(0x6f7f91, 0.95, 4.8);
-      const matAE86Tire = makeArchMat(0x322b28, 0, 1, 4.6);
-      const matAE86Rims = makeVehicleMat(0xd6ccbc, 0.65, 4.8);
-      const matAE86Exhaust = makeVehicleMat(0xa89f94, 0.70, 4.8);
-      const matAE86Plate = makeArchMat(0xf4ecd8, 0, 1, 5.0);
-      const matAE86Headlight = new THREE.MeshBasicMaterial({ color: 0xfef5dc });
-      const matAE86Taillight = new THREE.MeshBasicMaterial({ color: 0xc94d42 });
-      const matAE86TurnLight = new THREE.MeshBasicMaterial({ color: 0xe69a3e });
+      // Shared dissolve uniform lets the async-loaded GLB gently halftone-fade in instead of popping.
+      const ae86DissolveUniform = { value: 1.0 };
+      let ae86Loaded = false;
+      let ae86Reveal = 0.0;
+      const matAE86Paint = makeVehicleMat(0xf7f1e3, 0.72, 4.6, ae86DissolveUniform);
+      const matAE86SecondPaint = makeVehicleMat(0x302926, 0.42, 4.6, ae86DissolveUniform);
+      const matAE86Black = makeVehicleMat(0x3a322e, 0.30, 4.8, ae86DissolveUniform);
+      const matAE86Windows = makeVehicleMat(0x6f7f91, 0.95, 4.8, ae86DissolveUniform);
+      const matAE86Tire = makeVehicleMat(0x322b28, 0.08, 4.6, ae86DissolveUniform);
+      const matAE86Rims = makeVehicleMat(0xd6ccbc, 0.65, 4.8, ae86DissolveUniform);
+      const matAE86Exhaust = makeVehicleMat(0xa89f94, 0.70, 4.8, ae86DissolveUniform);
+      const matAE86Plate = makeVehicleMat(0xf4ecd8, 0.15, 5.0, ae86DissolveUniform);
+      const matAE86Headlight = new THREE.MeshBasicMaterial({ color: 0xfef5dc, transparent: true, opacity: 0.0 });
+      const matAE86Taillight = new THREE.MeshBasicMaterial({ color: 0xc94d42, transparent: true, opacity: 0.0 });
+      const matAE86TurnLight = new THREE.MeshBasicMaterial({ color: 0xe69a3e, transparent: true, opacity: 0.0 });
+      const matVanBlack = makeVehicleMat(0x3a322e, 0.30, 4.8);
+      const matVanWindows = makeVehicleMat(0x6f7f91, 0.95, 4.8);
+      const matVanTaillight = new THREE.MeshBasicMaterial({ color: 0xc94d42 });
 
       // Deduplicated shared lantern & street lamp materials
       const matLanternCream = new THREE.MeshBasicMaterial({ color: 0xf6e6c8 });
@@ -846,9 +1084,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uFogDensitySq: sharedUniforms.uFogDensitySq,
           uNightFactor: sharedUniforms.uNightFactor
         },
-        vertexShader: commonVert,
+        vertexShader: sakuraVert,
         fragmentShader: sakuraLowPolyFrag
       });
+      sakuraMat.userData.noUv = true;
 
       const roadMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -872,6 +1111,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         transparent: true,
         opacity: 0.72
       });
+      const ae86EdgeMat = new THREE.LineBasicMaterial({
+        color: THEMES.day.inkHex,
+        transparent: true,
+        opacity: 0.0
+      });
       const barkEdgeMat = new THREE.LineBasicMaterial({
         color: THEMES.day.inkHex,
         transparent: true,
@@ -883,11 +1127,24 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         opacity: 0.24
       });
       const solidInkMat = new THREE.MeshBasicMaterial({ color: THEMES.day.inkHex });
-      const catEyeMat = new THREE.MeshBasicMaterial({ color: THEMES.day.catEyeHex });
+
+      const edgesCache = new WeakMap();
+      function getCachedEdges(geo, angle = 24) {
+        let byAngle = edgesCache.get(geo);
+        if (!byAngle) {
+          byAngle = new Map();
+          edgesCache.set(geo, byAngle);
+        }
+        let edges = byAngle.get(angle);
+        if (!edges) {
+          edges = new THREE.EdgesGeometry(geo, angle);
+          byAngle.set(angle, edges);
+        }
+        return edges;
+      }
 
       function addEdges(mesh, angle = 24, mat = edgeInkMat) {
-        const edges = new THREE.EdgesGeometry(mesh.geometry, angle);
-        mesh.add(new THREE.LineSegments(edges, mat));
+        mesh.add(new THREE.LineSegments(getCachedEdges(mesh.geometry, angle), mat));
         return mesh;
       }
 
@@ -1231,21 +1488,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         topBar.position.set(0, 0.92, 0);
         sg.add(topBar);
 
-        const dayTex = createVerticalSignTex(kanji, false, true);
-        const faceMat = new THREE.MeshBasicMaterial({ map: dayTex });
-        const board = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.68), faceMat);
+        const sgSlot = allocSignAtlasSlot(128, 320, (ctx, w, h, isNight) => {
+          drawVerticalSign(ctx, w, h, kanji, isNight, true);
+        });
+        const boardGeo = createAtlasPlaneGeo(0.42, 0.68, sgSlot);
+        const board = new THREE.Mesh(boardGeo, signAtlasMat);
         board.position.set(0, 0.54, 0.036);
         sg.add(board);
-        const boardBack = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.68), faceMat);
+        const boardBack = new THREE.Mesh(boardGeo, signAtlasMat);
         boardBack.rotation.y = Math.PI;
         boardBack.position.set(0, 0.54, -0.036);
         sg.add(boardBack);
-        themedSignMats.push({
-          mat: faceMat,
-          dayTex,
-          nightTex: null,
-          getNightTex: () => createVerticalSignTex(kanji, true, true)
-        });
 
         const boardCore = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.70, 0.06), matPlaster));
         boardCore.position.set(0, 0.54, 0);
@@ -1349,192 +1602,243 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return tex;
       }
 
-      function createVerticalSignTex(text, isNight, lightPaper = false) {
-        return createBuildingTex(128, 320, (ctx, w, h) => {
-          if (lightPaper) {
-            ctx.fillStyle = isNight ? '#fff2cc' : '#f8efdc';
-          } else {
-            ctx.fillStyle = isNight ? '#3a271f' : '#3a2a22';
+      const SIGN_ATLAS_W = 2048;
+      const SIGN_ATLAS_H = 1024;
+      const SIGN_ATLAS_PAD = 12;
+      const signAtlasEntries = [];
+      const signAtlasShelves = [];
+      let signAtlasNextY = 0;
+      const signAtlasMat = new THREE.MeshBasicMaterial({ map: null });
+
+      function allocSignAtlasSlot(w, h, drawFn) {
+        let targetShelf = null;
+        for (let i = 0; i < signAtlasShelves.length; i++) {
+          const sh = signAtlasShelves[i];
+          if (sh.h >= h && sh.x + w <= SIGN_ATLAS_W) {
+            targetShelf = sh;
+            break;
           }
-          ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = lightPaper ? '#2c221d' : (isNight ? '#ffda88' : '#e6d4b5');
-          ctx.lineWidth = 7;
-          ctx.strokeRect(7, 7, w - 14, h - 14);
+        }
+        if (!targetShelf) {
+          targetShelf = { y: signAtlasNextY, h, x: 0 };
+          signAtlasNextY += h + SIGN_ATLAS_PAD;
+          signAtlasShelves.push(targetShelf);
+        }
+        const entry = { x: targetShelf.x, y: targetShelf.y, w, h, drawFn };
+        targetShelf.x += w + SIGN_ATLAS_PAD;
+        signAtlasEntries.push(entry);
+        return entry;
+      }
 
-          ctx.fillStyle = lightPaper ? '#2c221d' : (isNight ? '#fff5dc' : '#f8efdc');
-          const chars = Array.from(text);
-          const fontSize = chars.length > 4 ? 42 : 52;
-          ctx.font = `700 ${fontSize}px serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const step = (h - 48) / Math.max(1, chars.length);
-          chars.forEach((ch, idx) => {
-            ctx.fillText(ch, w * 0.5, 28 + step * (idx + 0.5));
-          });
+      function createAtlasPlaneGeo(planeW, planeH, slot) {
+        const geo = new THREE.PlaneGeometry(planeW, planeH);
+        const u0 = (slot.x + 0.5) / SIGN_ATLAS_W;
+        const u1 = (slot.x + slot.w - 0.5) / SIGN_ATLAS_W;
+        const vTop = 1 - (slot.y + 0.5) / SIGN_ATLAS_H;
+        const vBot = 1 - (slot.y + slot.h - 0.5) / SIGN_ATLAS_H;
+        const uv = geo.attributes.uv;
+        for (let i = 0; i < uv.count; i++) {
+          const u = uv.getX(i);
+          const v = uv.getY(i);
+          uv.setXY(i, u0 + u * (u1 - u0), vBot + v * (vTop - vBot));
+        }
+        uv.needsUpdate = true;
+        return geo;
+      }
+
+      function buildSignAtlasTex(isNight) {
+        const c = document.createElement('canvas');
+        c.width = SIGN_ATLAS_W;
+        c.height = SIGN_ATLAS_H;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#2c221d';
+        ctx.fillRect(0, 0, SIGN_ATLAS_W, SIGN_ATLAS_H);
+        for (let i = 0; i < signAtlasEntries.length; i++) {
+          const e = signAtlasEntries[i];
+          ctx.save();
+          ctx.translate(e.x, e.y);
+          ctx.beginPath();
+          ctx.rect(0, 0, e.w, e.h);
+          ctx.clip();
+          e.drawFn(ctx, e.w, e.h, isNight);
+          ctx.restore();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function drawVerticalSign(ctx, w, h, text, isNight, lightPaper = false) {
+        if (lightPaper) {
+          ctx.fillStyle = isNight ? '#fff2cc' : '#f8efdc';
+        } else {
+          ctx.fillStyle = isNight ? '#3a271f' : '#3a2a22';
+        }
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = lightPaper ? '#2c221d' : (isNight ? '#ffda88' : '#e6d4b5');
+        ctx.lineWidth = 7;
+        ctx.strokeRect(7, 7, w - 14, h - 14);
+
+        ctx.fillStyle = lightPaper ? '#2c221d' : (isNight ? '#fff5dc' : '#f8efdc');
+        const chars = Array.from(text);
+        const fontSize = chars.length > 4 ? 42 : 52;
+        ctx.font = `700 ${fontSize}px serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const step = (h - 48) / Math.max(1, chars.length);
+        chars.forEach((ch, idx) => {
+          ctx.fillText(ch, w * 0.5, 28 + step * (idx + 0.5));
         });
       }
 
-      function createHorizontalKanbanTex(text, isNight, bgDay = '#f6ebd6', fgDay = '#2c221d') {
-        return createBuildingTex(512, 128, (ctx, w, h) => {
-          ctx.fillStyle = isNight ? '#fff2cf' : bgDay;
-          ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = '#2c221d';
-          ctx.lineWidth = 9;
-          ctx.strokeRect(6, 6, w - 12, h - 12);
-          ctx.fillStyle = fgDay;
-          ctx.font = 'bold 62px serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(text, w * 0.5, h * 0.5 + 3);
-        });
+      function drawHorizontalKanban(ctx, w, h, text, isNight, bgDay = '#f6ebd6', fgDay = '#2c221d') {
+        ctx.fillStyle = isNight ? '#fff2cf' : bgDay;
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 9;
+        ctx.strokeRect(6, 6, w - 12, h - 12);
+        ctx.fillStyle = fgDay;
+        ctx.font = 'bold 62px serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, w * 0.5, h * 0.5 + 3);
       }
 
-      function createRamenSignTex(isNight) {
-        return createBuildingTex(512, 144, (ctx, w, h) => {
-          ctx.fillStyle = isNight ? '#3d2820' : '#3b2b24';
-          ctx.fillRect(0, 0, w, h);
+      function drawRamenSign(ctx, w, h, isNight) {
+        ctx.fillStyle = isNight ? '#3d2820' : '#3b2b24';
+        ctx.fillRect(0, 0, w, h);
 
-          ctx.strokeStyle = isNight ? '#ffe08c' : '#e8d5b3';
-          ctx.lineWidth = 8;
-          ctx.strokeRect(8, 8, w - 16, h - 16);
+        ctx.strokeStyle = isNight ? '#ffe08c' : '#e8d5b3';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(8, 8, w - 16, h - 16);
 
-          ctx.fillStyle = isNight ? '#fff7dc' : '#fbf2e0';
-          ctx.font = 'bold 72px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('ラーメン', w * 0.5, h * 0.5 + 4);
-        });
+        ctx.fillStyle = isNight ? '#fff7dc' : '#fbf2e0';
+        ctx.font = 'bold 72px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ラーメン', w * 0.5, h * 0.5 + 4);
       }
 
-      function createPokecenterPCSignTex(isNight) {
-        return createBuildingTex(256, 128, (ctx, w, h) => {
-          ctx.fillStyle = isNight ? '#fff6de' : '#faf0dd';
+      function drawPokecenterPCSign(ctx, w, h, isNight) {
+        ctx.fillStyle = isNight ? '#fff6de' : '#faf0dd';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(5, 5, w - 10, h - 10);
+
+        ctx.fillStyle = isNight ? '#ff595e' : '#c94c48';
+        ctx.font = 'bold 64px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P.C', w * 0.5, h * 0.45);
+
+        for (let dx = 48; dx <= w - 48; dx += 24) {
+          ctx.fillRect(dx - 6, h - 28, 12, 8);
+        }
+      }
+
+      function drawCombiniBadge(ctx, w, h, isNight) {
+        ctx.fillStyle = isNight ? '#fff4d6' : '#f8edd8';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 7;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
+        ctx.fillStyle = '#2c221d';
+        ctx.font = 'bold 34px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('24H MART', w * 0.5, h * 0.5 + 2);
+      }
+
+      function drawCombiniGlass(ctx, w, h, isNight) {
+        if (isNight) {
+          const g = ctx.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, '#fff7df');
+          g.addColorStop(1, '#ffe4b3');
+          ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
 
-          ctx.strokeStyle = '#2c221d';
+          ctx.fillStyle = 'rgba(66, 46, 36, 0.22)';
+          ctx.fillRect(36, 118, w - 72, 16);
+          ctx.fillRect(36, 174, w - 72, 16);
+          ctx.fillStyle = 'rgba(220, 120, 82, 0.50)';
+          ctx.fillRect(54, 90, 48, 28);
+          ctx.fillStyle = 'rgba(116, 175, 138, 0.50)';
+          ctx.fillRect(130, 90, 56, 28);
+          ctx.fillStyle = 'rgba(235, 148, 160, 0.50)';
+          ctx.fillRect(216, 90, 52, 28);
+        } else {
+          const g = ctx.createLinearGradient(0, 0, w, h);
+          g.addColorStop(0, '#97a1ab');
+          g.addColorStop(1, '#737d8c');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.fillStyle = 'rgba(44, 34, 29, 0.14)';
+          ctx.fillRect(36, 128, w - 72, 14);
+          ctx.fillRect(36, 180, w - 72, 14);
+
+          ctx.strokeStyle = 'rgba(255, 245, 224, 0.58)';
+          ctx.lineWidth = 14;
+          ctx.beginPath();
+          ctx.moveTo(40, 220); ctx.lineTo(200, 30);
+          ctx.moveTo(140, 235); ctx.lineTo(295, 45);
+          ctx.moveTo(310, 215); ctx.lineTo(445, 50);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(3, 3, w - 6, h - 6);
+      }
+
+      function drawCombiniDoor(ctx, w, h, isNight) {
+        ctx.fillStyle = isNight ? '#fff0cf' : '#85909c';
+        ctx.fillRect(0, 0, w, h);
+        if (!isNight) {
+          ctx.strokeStyle = 'rgba(255, 246, 226, 0.52)';
           ctx.lineWidth = 10;
-          ctx.strokeRect(5, 5, w - 10, h - 10);
-
-          ctx.fillStyle = isNight ? '#ff595e' : '#c94c48';
-          ctx.font = 'bold 64px monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('P.C', w * 0.5, h * 0.45);
-
-          for (let dx = 48; dx <= w - 48; dx += 24) {
-            ctx.fillRect(dx - 6, h - 28, 12, 8);
-          }
-        });
+          ctx.beginPath();
+          ctx.moveTo(28, 210); ctx.lineTo(148, 40);
+          ctx.stroke();
+        }
+        ctx.fillStyle = isNight ? '#58946e' : '#2c221d';
+        ctx.fillRect(0, h * 0.48, w, 14);
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(3, 3, w - 6, h - 6);
       }
 
-      function createCombiniBadgeTex(isNight) {
-        return createBuildingTex(256, 96, (ctx, w, h) => {
-          ctx.fillStyle = isNight ? '#fff4d6' : '#f8edd8';
+      function drawPokecenterDoor(ctx, w, h, isNight) {
+        if (isNight) {
+          const g = ctx.createRadialGradient(w * 0.5, h * 0.45, 24, w * 0.5, h * 0.5, w * 0.65);
+          g.addColorStop(0, '#fff9e4');
+          g.addColorStop(0.55, '#ffe3ad');
+          g.addColorStop(1, '#f4c58a');
+          ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = '#2c221d';
-          ctx.lineWidth = 7;
-          ctx.strokeRect(4, 4, w - 8, h - 8);
-          ctx.fillStyle = '#2c221d';
-          ctx.font = 'bold 34px monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('24H MART', w * 0.5, h * 0.5 + 2);
-        });
-      }
-
-      function createCombiniGlassTex(isNight) {
-        return createBuildingTex(512, 256, (ctx, w, h) => {
-          if (isNight) {
-            const g = ctx.createLinearGradient(0, 0, 0, h);
-            g.addColorStop(0, '#fff7df');
-            g.addColorStop(1, '#ffe4b3');
-            ctx.fillStyle = g;
-            ctx.fillRect(0, 0, w, h);
-
-            ctx.fillStyle = 'rgba(66, 46, 36, 0.22)';
-            ctx.fillRect(36, 118, w - 72, 16);
-            ctx.fillRect(36, 174, w - 72, 16);
-            ctx.fillStyle = 'rgba(220, 120, 82, 0.50)';
-            ctx.fillRect(54, 90, 48, 28);
-            ctx.fillStyle = 'rgba(116, 175, 138, 0.50)';
-            ctx.fillRect(130, 90, 56, 28);
-            ctx.fillStyle = 'rgba(235, 148, 160, 0.50)';
-            ctx.fillRect(216, 90, 52, 28);
-          } else {
-            const g = ctx.createLinearGradient(0, 0, w, h);
-            g.addColorStop(0, '#97a1ab');
-            g.addColorStop(1, '#737d8c');
-            ctx.fillStyle = g;
-            ctx.fillRect(0, 0, w, h);
-
-            ctx.fillStyle = 'rgba(44, 34, 29, 0.14)';
-            ctx.fillRect(36, 128, w - 72, 14);
-            ctx.fillRect(36, 180, w - 72, 14);
-
-            ctx.strokeStyle = 'rgba(255, 245, 224, 0.58)';
-            ctx.lineWidth = 14;
-            ctx.beginPath();
-            ctx.moveTo(40, 220); ctx.lineTo(200, 30);
-            ctx.moveTo(140, 235); ctx.lineTo(295, 45);
-            ctx.moveTo(310, 215); ctx.lineTo(445, 50);
-            ctx.stroke();
-          }
-          ctx.strokeStyle = '#2c221d';
-          ctx.lineWidth = 6;
-          ctx.strokeRect(3, 3, w - 6, h - 6);
-        });
-      }
-
-      function createCombiniDoorTex(isNight) {
-        return createBuildingTex(256, 256, (ctx, w, h) => {
-          ctx.fillStyle = isNight ? '#fff0cf' : '#85909c';
+        } else {
+          const g = ctx.createLinearGradient(0, 0, w, h);
+          g.addColorStop(0, '#a2b2be');
+          g.addColorStop(1, '#7a8e9e');
+          ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
-          if (!isNight) {
-            ctx.strokeStyle = 'rgba(255, 246, 226, 0.52)';
-            ctx.lineWidth = 10;
-            ctx.beginPath();
-            ctx.moveTo(28, 210); ctx.lineTo(148, 40);
-            ctx.stroke();
-          }
-          ctx.fillStyle = isNight ? '#58946e' : '#2c221d';
-          ctx.fillRect(0, h * 0.48, w, 14);
-          ctx.strokeStyle = '#2c221d';
-          ctx.lineWidth = 6;
-          ctx.strokeRect(3, 3, w - 6, h - 6);
-        });
-      }
 
-      function createPokecenterDoorTex(isNight) {
-        return createBuildingTex(512, 256, (ctx, w, h) => {
-          if (isNight) {
-            const g = ctx.createRadialGradient(w * 0.5, h * 0.45, 24, w * 0.5, h * 0.5, w * 0.65);
-            g.addColorStop(0, '#fff9e4');
-            g.addColorStop(0.55, '#ffe3ad');
-            g.addColorStop(1, '#f4c58a');
-            ctx.fillStyle = g;
-            ctx.fillRect(0, 0, w, h);
-          } else {
-            const g = ctx.createLinearGradient(0, 0, w, h);
-            g.addColorStop(0, '#a2b2be');
-            g.addColorStop(1, '#7a8e9e');
-            ctx.fillStyle = g;
-            ctx.fillRect(0, 0, w, h);
-
-            ctx.strokeStyle = 'rgba(255, 248, 232, 0.60)';
-            ctx.lineWidth = 16;
-            ctx.beginPath();
-            ctx.moveTo(48, 224); ctx.lineTo(192, 32);
-            ctx.moveTo(260, 224); ctx.lineTo(405, 32);
-            ctx.stroke();
-          }
-          ctx.fillStyle = isNight ? '#eb665c' : '#c9564e';
-          ctx.fillRect(0, h * 0.46, w, 12);
-          ctx.fillStyle = '#2c221d';
-          ctx.fillRect(w * 0.5 - 4, 0, 8, h);
-          ctx.strokeStyle = '#2c221d';
-          ctx.lineWidth = 8;
-          ctx.strokeRect(4, 4, w - 8, h - 8);
-        });
+          ctx.strokeStyle = 'rgba(255, 248, 232, 0.60)';
+          ctx.lineWidth = 16;
+          ctx.beginPath();
+          ctx.moveTo(48, 224); ctx.lineTo(192, 32);
+          ctx.moveTo(260, 224); ctx.lineTo(405, 32);
+          ctx.stroke();
+        }
+        ctx.fillStyle = isNight ? '#eb665c' : '#c9564e';
+        ctx.fillRect(0, h * 0.46, w, 12);
+        ctx.fillStyle = '#2c221d';
+        ctx.fillRect(w * 0.5 - 4, 0, 8, h);
+        ctx.strokeStyle = '#2c221d';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
       }
 
       function createPokeballEmblemTex(isNight) {
@@ -1650,12 +1954,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
       }
 
-      const ramenSignTexDay = createRamenSignTex(false);
-      const pokecenterPCSignTexDay = createPokecenterPCSignTex(false);
-      const combiniBadgeTexDay = createCombiniBadgeTex(false);
-      const combiniGlassTexDay = createCombiniGlassTex(false);
-      const combiniDoorTexDay = createCombiniDoorTex(false);
-      const pokecenterDoorTexDay = createPokecenterDoorTex(false);
       const pokeballTexDay = createPokeballEmblemTex(false);
       const trainWinTexDay = createTrainWindowTex(false);
       const matTrainSideWin = new THREE.MeshBasicMaterial({ map: trainWinTexDay });
@@ -1830,38 +2128,28 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         // Vertical wooden shop signboard hanging beneath the hisashi (Photo 1!)
         if (signKanji) {
-          const svDay = createVerticalSignTex(signKanji, false, false);
-          const svMat = new THREE.MeshBasicMaterial({ map: svDay });
+          const svSlot = allocSignAtlasSlot(128, 320, (ctx, w, h, isNight) => {
+            drawVerticalSign(ctx, w, h, signKanji, isNight, false);
+          });
           const sbFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.18, 0.08), matDarkWood));
           sbFrame.position.set(frontSpan * 0.42, 0.28 + 1.98, faceZ + 0.32);
           group.add(sbFrame);
-          const sbFace = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 1.10), svMat);
+          const sbFace = new THREE.Mesh(createAtlasPlaneGeo(0.40, 1.10, svSlot), signAtlasMat);
           sbFace.position.set(frontSpan * 0.42, 0.28 + 1.98, faceZ + 0.365);
           group.add(sbFace);
-          themedSignMats.push({
-            mat: svMat,
-            dayTex: svDay,
-            nightTex: null,
-            getNightTex: () => createVerticalSignTex(signKanji, true, false)
-          });
         }
 
         // Optional horizontal wooden kanban signboard (e.g., 藤原豆腐店 right behind the AE86!)
         if (horizontalSign) {
-          const hkDay = createHorizontalKanbanTex(horizontalSign, false);
-          const hkMat = new THREE.MeshBasicMaterial({ map: hkDay });
+          const hkSlot = allocSignAtlasSlot(512, 128, (ctx, w, h, isNight) => {
+            drawHorizontalKanban(ctx, w, h, horizontalSign, isNight);
+          });
           const hkBox = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.86, 0.12), matDarkWood));
           hkBox.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.16);
           group.add(hkBox);
-          const hkFace = new THREE.Mesh(new THREE.PlaneGeometry(3.62, 0.72), hkMat);
+          const hkFace = new THREE.Mesh(createAtlasPlaneGeo(3.62, 0.72, hkSlot), signAtlasMat);
           hkFace.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.23);
           group.add(hkFace);
-          themedSignMats.push({
-            mat: hkMat,
-            dayTex: hkDay,
-            nightTex: null,
-            getNightTex: () => createHorizontalKanbanTex(horizontalSign, true)
-          });
 
           const hkGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.5), matWarmWinGlow);
           hkGlow.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.30);
@@ -2114,16 +2402,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         signFrame.position.set(0, floorH + height + 1.33, 0.35);
         group.add(signFrame);
 
-        const signMat = new THREE.MeshBasicMaterial({ map: ramenSignTexDay });
-        const signFace = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 0.96), signMat);
+        const ramenSlot = allocSignAtlasSlot(512, 144, drawRamenSign);
+        const signFace = new THREE.Mesh(createAtlasPlaneGeo(4.1, 0.96, ramenSlot), signAtlasMat);
         signFace.position.set(0, floorH + height + 1.33, 0.45);
         group.add(signFace);
-        themedSignMats.push({
-          mat: signMat,
-          dayTex: ramenSignTexDay,
-          nightTex: null,
-          getNightTex: () => createRamenSignTex(true)
-        });
 
         const signGlow = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 1.8), matWarmWinGlow);
         signGlow.position.set(0, floorH + height + 1.33, 0.52);
@@ -2164,31 +2446,19 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const badgeBack = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.68, 0.10), matDarkWood));
         badgeBack.position.set(0, 3.28, faceZ + 0.18);
         group.add(badgeBack);
-        const badgeMat = new THREE.MeshBasicMaterial({ map: combiniBadgeTexDay });
-        const badgeFace = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.58), badgeMat);
+        const badgeSlot = allocSignAtlasSlot(256, 96, drawCombiniBadge);
+        const badgeFace = new THREE.Mesh(createAtlasPlaneGeo(1.66, 0.58, badgeSlot), signAtlasMat);
         badgeFace.position.set(0, 3.28, faceZ + 0.24);
         group.add(badgeFace);
-        themedSignMats.push({
-          mat: badgeMat,
-          dayTex: combiniBadgeTexDay,
-          nightTex: null,
-          getNightTex: () => createCombiniBadgeTex(true)
-        });
 
         const winFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.45, 2.0, 0.12), matDarkWood));
         winFrame.position.set(1.45, 1.34, faceZ + 0.05);
         group.add(winFrame);
 
-        const glassMat = new THREE.MeshBasicMaterial({ map: combiniGlassTexDay });
-        const glassFace = new THREE.Mesh(new THREE.PlaneGeometry(3.26, 1.82), glassMat);
+        const glassSlot = allocSignAtlasSlot(512, 256, drawCombiniGlass);
+        const glassFace = new THREE.Mesh(createAtlasPlaneGeo(3.26, 1.82, glassSlot), signAtlasMat);
         glassFace.position.set(1.45, 1.34, faceZ + 0.12);
         group.add(glassFace);
-        themedSignMats.push({
-          mat: glassMat,
-          dayTex: combiniGlassTexDay,
-          nightTex: null,
-          getNightTex: () => createCombiniGlassTex(true)
-        });
 
         const glassGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 2.4), matWarmWinGlow);
         glassGlow.position.set(1.45, 1.34, faceZ + 0.18);
@@ -2199,16 +2469,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         doorFrame.position.set(-1.35, 1.10, faceZ + 0.05);
         group.add(doorFrame);
 
-        const doorMat = new THREE.MeshBasicMaterial({ map: combiniDoorTexDay });
-        const doorFace = new THREE.Mesh(new THREE.PlaneGeometry(1.60, 2.04), doorMat);
+        const doorSlot = allocSignAtlasSlot(256, 256, drawCombiniDoor);
+        const doorFace = new THREE.Mesh(createAtlasPlaneGeo(1.60, 2.04, doorSlot), signAtlasMat);
         doorFace.position.set(-1.35, 1.10, faceZ + 0.12);
         group.add(doorFace);
-        themedSignMats.push({
-          mat: doorMat,
-          dayTex: combiniDoorTexDay,
-          nightTex: null,
-          getNightTex: () => createCombiniDoorTex(true)
-        });
 
         const doorDivider = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.06, 0.05), solidInkMat);
         doorDivider.position.set(-1.35, 1.10, faceZ + 0.14);
@@ -2340,16 +2604,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         doorFrame.position.set(0, plinthH + 1.08, faceZ + 0.10);
         pc.add(doorFrame);
 
-        const pcDoorMat = new THREE.MeshBasicMaterial({ map: pokecenterDoorTexDay });
-        const pcDoorFace = new THREE.Mesh(new THREE.PlaneGeometry(2.64, 1.98), pcDoorMat);
+        const pcDoorSlot = allocSignAtlasSlot(512, 256, drawPokecenterDoor);
+        const pcDoorFace = new THREE.Mesh(createAtlasPlaneGeo(2.64, 1.98, pcDoorSlot), signAtlasMat);
         pcDoorFace.position.set(0, plinthH + 1.08, faceZ + 0.19);
         pc.add(pcDoorFace);
-        themedSignMats.push({
-          mat: pcDoorMat,
-          dayTex: pokecenterDoorTexDay,
-          nightTex: null,
-          getNightTex: () => createPokecenterDoorTex(true)
-        });
 
         const pcDoorGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.9), matWarmWinGlow);
         pcDoorGlow.position.set(0, plinthH + 1.15, faceZ + 0.27);
@@ -2380,16 +2638,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         pcSignFrame.position.set(2.48, plinthH + 1.72, faceZ + 0.06);
         pc.add(pcSignFrame);
 
-        const pcSignMat = new THREE.MeshBasicMaterial({ map: pokecenterPCSignTexDay });
-        const pcSignFace = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.74), pcSignMat);
+        const pcSignSlot = allocSignAtlasSlot(256, 128, drawPokecenterPCSign);
+        const pcSignFace = new THREE.Mesh(createAtlasPlaneGeo(1.48, 0.74, pcSignSlot), signAtlasMat);
         pcSignFace.position.set(2.48, plinthH + 1.72, faceZ + 0.12);
         pc.add(pcSignFace);
-        themedSignMats.push({
-          mat: pcSignMat,
-          dayTex: pokecenterPCSignTexDay,
-          nightTex: null,
-          getNightTex: () => createPokecenterPCSignTex(true)
-        });
 
         addMultiPaneWindow(pc, {
           x: -2.48, y: plinthH + 1.72, z: faceZ,
@@ -2480,6 +2732,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const porygonMat = new THREE.ShaderMaterial({
           uniforms: {
             uMap: { value: null },
+            uDissolve: { value: 1.0 },
             uAmbientTint: sharedUniforms.uAmbientTint,
             uShadowTint: sharedUniforms.uShadowTint,
             uInkColor: sharedUniforms.uInkColor,
@@ -2500,6 +2753,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           `,
           fragmentShader: `
             uniform sampler2D uMap;
+            uniform float uDissolve;
             uniform vec3 uAmbientTint;
             uniform vec3 uShadowTint;
             uniform vec3 uInkColor;
@@ -2514,6 +2768,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             ${halftoneGLSL}
 
             void main() {
+              if (uDissolve >= 0.995) discard;
               vec4 tex = texture2D(uMap, vUv);
               if (tex.a < 0.08) discard;
 
@@ -2541,9 +2796,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
                 col += vec3(0.14, 0.08, 0.18) * topRim * uNightFactor;
               }
 
+              float finalAlpha = tex.a;
+              if (uDissolve > 0.004) {
+                vec2 sc = gl_FragCoord.xy / 5.8;
+                float c45 = 0.70710678;
+                vec2 rot = vec2(sc.x * c45 - sc.y * c45, sc.x * c45 + sc.y * c45);
+                float dist = length(fract(rot) - 0.5);
+                float radius = mix(0.82, 0.0, uDissolve);
+                float hMask = 1.0 - smoothstep(radius - 0.06, radius + 0.06, dist);
+                float fade = 1.0 - smoothstep(0.32, 1.0, uDissolve);
+                finalAlpha *= hMask * fade;
+                if (finalAlpha < 0.02) discard;
+              }
+
               float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
               col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-              gl_FragColor = vec4(col, tex.a);
+              gl_FragColor = vec4(col, finalAlpha);
             }
           `,
           transparent: true,
@@ -2562,7 +2830,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uniforms: {
             uInkColor: sharedUniforms.uInkColor,
             uFogColor: sharedUniforms.uFogColor,
-            uFogDensitySq: sharedUniforms.uFogDensitySq
+            uFogDensitySq: sharedUniforms.uFogDensitySq,
+            uDissolve: porygonMat.uniforms.uDissolve
           },
           vertexShader: `
             varying vec2 vUv;
@@ -2578,19 +2847,21 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uniform vec3 uInkColor;
             uniform vec3 uFogColor;
             uniform float uFogDensitySq;
+            uniform float uDissolve;
             varying vec2 vUv;
             varying float vFogDepth;
 
             ${halftoneGLSL}
 
             void main() {
+              if (uDissolve >= 0.995) discard;
               float r = length((vUv - 0.5) * 2.0);
               if (r > 1.0) discard;
               float falloff = pow(1.0 - r, 1.6);
               float dotMask = screenHalftone(4.8, falloff * 0.55);
               float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
               vec3 col = mix(uInkColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
-              gl_FragColor = vec4(col, falloff * mix(0.28, 0.42, dotMask));
+              gl_FragColor = vec4(col, falloff * mix(0.28, 0.42, dotMask) * (1.0 - uDissolve));
             }
           `,
           transparent: true,
@@ -2615,6 +2886,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             tex.anisotropy = maxAniso;
             tex.needsUpdate = true;
             porygonMat.uniforms.uMap.value = tex;
+            porygonMat.uniforms.uDissolve.value = 1.0;
             if (tex.image && tex.image.width && tex.image.height) {
               const aspect = tex.image.width / tex.image.height;
               porygonMesh.scale.set(PORYGON_HEIGHT * aspect, PORYGON_HEIGHT, 1);
@@ -2622,6 +2894,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             }
             porygonMesh.visible = true;
             porygonShadow.visible = true;
+            pendingOverworldFades.push({ uniform: porygonMat.uniforms.uDissolve, progress: 0.0, duration: 0.75 });
           };
           texLoader.load(
             '/porygon.webp',
@@ -2633,8 +2906,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             }
           );
 
-          // Load Team Rocket cutout alongside Porygon
-          texLoader.load('/characters/team-rocket.png', (tex) => {
+          // Load Team Rocket cutout alongside Porygon (.webp with .png fallback)
+          const onRocketLoaded = (tex) => {
             if (isDisposedRef.current) {
               tex.dispose();
               return;
@@ -2642,6 +2915,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             tex.anisotropy = maxAniso;
             tex.needsUpdate = true;
             rocketMat.uniforms.uMap.value = tex;
+            rocketMat.uniforms.uDissolve.value = 1.0;
             if (tex.image && tex.image.width && tex.image.height) {
               const aspect = tex.image.width / tex.image.height;
               rocketMesh.scale.set(ROCKET_HEIGHT * aspect, ROCKET_HEIGHT, 1);
@@ -2649,7 +2923,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             }
             rocketMesh.visible = true;
             rocketShadow.visible = true;
-          });
+            pendingOverworldFades.push({ uniform: rocketMat.uniforms.uDissolve, progress: 0.0, duration: 0.75 });
+          };
+          texLoader.load(
+            '/characters/team-rocket.webp',
+            onRocketLoaded,
+            undefined,
+            () => {
+              if (isDisposedRef.current) return;
+              texLoader.load('/characters/team-rocket.png', onRocketLoaded);
+            }
+          );
         };
 
         // Team Rocket (Jessie, James & Meowth) on the left of the Pokécenter apron (replaces the black cat!)
@@ -2660,7 +2944,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const rocketMat = porygonMat.clone();
         rocketMat.uniforms = {
           ...porygonMat.uniforms,
-          uMap: { value: null }
+          uMap: { value: null },
+          uDissolve: { value: 1.0 }
         };
 
         const rocketMesh = new THREE.Mesh(porygonGeo, rocketMat);
@@ -2671,7 +2956,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         rocketMesh.userData.dynamic = true;
         world.add(rocketMesh);
 
-        const rocketShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.92), porygonShadowMat);
+        const rocketShadowMat = porygonShadowMat.clone();
+        rocketShadowMat.uniforms = {
+          ...porygonShadowMat.uniforms,
+          uDissolve: rocketMat.uniforms.uDissolve
+        };
+        const rocketShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.92), rocketShadowMat);
         rocketShadow.rotation.x = -Math.PI / 2;
         rocketShadow.position.set(ROCKET_POS_X, 0.147, ROCKET_POS_Z);
         rocketShadow.visible = false;
@@ -2679,26 +2969,20 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         world.add(rocketShadow);
       }
 
+      const pendingOverworldFades = [];
       let porygonLoadStarted = false;
-      let porygonIdleHandle = null;
-      let porygonIdleIsRic = false;
       let triggerPorygonLoadFn = null;
 
       createPokecenterAndDestination();
 
-      if (typeof window.requestIdleCallback === 'function') {
-        porygonIdleIsRic = true;
-        porygonIdleHandle = window.requestIdleCallback(() => {
-          porygonIdleHandle = null;
-          if (triggerPorygonLoadFn) triggerPorygonLoadFn();
-        }, { timeout: 2200 });
-      } else {
-        porygonIdleIsRic = false;
-        porygonIdleHandle = window.setTimeout(() => {
-          porygonIdleHandle = null;
-          if (triggerPorygonLoadFn) triggerPorygonLoadFn();
-        }, 1800);
-      }
+      const signAtlasDayTex = buildSignAtlasTex(false);
+      signAtlasMat.map = signAtlasDayTex;
+      themedSignMats.push({
+        mat: signAtlasMat,
+        dayTex: signAtlasDayTex,
+        nightTex: null,
+        getNightTex: () => buildSignAtlasTex(true)
+      });
 
       // 7F. HERO TOYOTA COROLLA AE86 (Stripped Low-Poly GLB from user's .blend!) + PARKED KEI VAN + STREET SIGNS
       const AE86_POS = { x: 2.52, y: 0.015, z: 29.2, rotY: -0.05 };
@@ -2708,12 +2992,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       ae86Container.userData.dynamic = true;
       world.add(ae86Container);
 
-      // Halftone ground contact shadow under the AE86
+      // Halftone ground contact shadow under vehicles
       const carShadowMat = new THREE.ShaderMaterial({
         uniforms: {
           uInkColor: sharedUniforms.uInkColor,
           uFogColor: sharedUniforms.uFogColor,
-          uFogDensitySq: sharedUniforms.uFogDensitySq
+          uFogDensitySq: sharedUniforms.uFogDensitySq,
+          uDissolve: { value: 0.0 }
         },
         vertexShader: `
           varying vec2 vUv;
@@ -2729,10 +3014,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uniform vec3 uInkColor;
           uniform vec3 uFogColor;
           uniform float uFogDensitySq;
+          uniform float uDissolve;
           varying vec2 vUv;
           varying float vFogDepth;
           ${halftoneGLSL}
           void main() {
+            if (uDissolve >= 0.995) discard;
             vec2 p = (vUv - 0.5) * 2.0;
             float boxDist = length(max(abs(p) - vec2(0.45, 0.62), 0.0)) / 0.42;
             if (boxDist > 1.0) discard;
@@ -2740,14 +3027,19 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float dotMask = screenHalftone(4.8, falloff * 0.62);
             float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
             vec3 col = mix(uInkColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
-            gl_FragColor = vec4(col, falloff * mix(0.28, 0.50, dotMask));
+            gl_FragColor = vec4(col, falloff * mix(0.28, 0.50, dotMask) * (1.0 - uDissolve));
           }
         `,
         transparent: true,
         depthWrite: false
       });
 
-      const ae86Shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 4.75), carShadowMat);
+      const ae86ShadowMat = carShadowMat.clone();
+      ae86ShadowMat.uniforms = {
+        ...carShadowMat.uniforms,
+        uDissolve: ae86DissolveUniform
+      };
+      const ae86Shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 4.75), ae86ShadowMat);
       ae86Shadow.rotation.x = -Math.PI / 2;
       ae86Shadow.position.set(0, 0.012, 0.12);
       ae86Container.add(ae86Shadow);
@@ -2804,11 +3096,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const invRootMatrix = new THREE.Matrix4().copy(root.matrixWorld).invert();
         const relMatrix = new THREE.Matrix4();
         const edgeGeos = [];
+        const replacedGltfMats = new Set();
 
         root.traverse((obj) => {
           if (!obj.isMesh) return;
+          const oldMat = obj.material;
           const m = ae86MaterialMap[obj.name] || matAE86Black;
           obj.material = m;
+          if (oldMat) {
+            if (Array.isArray(oldMat)) {
+              for (let i = 0; i < oldMat.length; i++) {
+                if (oldMat[i] && oldMat[i] !== m) replacedGltfMats.add(oldMat[i]);
+              }
+            } else if (oldMat !== m) {
+              replacedGltfMats.add(oldMat);
+            }
+          }
           // Selective crisp newspaper fine-line-art ink edges merged into 1 LineSegments
           if (obj.name === 'ae86_rims' || obj.name === 'ae86_tire') return;
           if (!perfTier.fullVehicleEdges && obj.name === 'ae86_black') return;
@@ -2827,19 +3130,30 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
         });
 
+        replacedGltfMats.forEach((oldMat) => {
+          if (oldMat.map) oldMat.map.dispose();
+          oldMat.dispose();
+        });
+
         if (edgeGeos.length > 0) {
           const mergedEdges = mergeGeometries(edgeGeos, false);
           for (let i = 0; i < edgeGeos.length; i++) edgeGeos[i].dispose();
           if (mergedEdges) {
             mergedEdges.computeBoundingSphere();
-            const edgeLines = new THREE.LineSegments(mergedEdges, vehicleEdgeMat);
+            const edgeLines = new THREE.LineSegments(mergedEdges, ae86EdgeMat);
             edgeLines.matrixAutoUpdate = false;
             edgeLines.updateMatrix();
             root.add(edgeLines);
           }
         }
 
+        root.traverse((obj) => {
+          obj.matrixAutoUpdate = false;
+          obj.updateMatrix();
+        });
+
         ae86Container.add(root);
+        ae86Loaded = true;
       });
 
       // Second cozy parked low-poly Japanese Kei Van (Photo 3 inspiration!) further down on the left curb
@@ -2858,32 +3172,32 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         vg.add(cabin);
 
         // Windows
-        const frontWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.26, 0.56), matAE86Windows), 30, vehicleEdgeMat);
+        const frontWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.26, 0.56), matVanWindows), 30, vehicleEdgeMat);
         frontWind.position.set(0, 1.40, 1.245);
         vg.add(frontWind);
 
-        const rearWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.22, 0.56), matAE86Windows), 30, vehicleEdgeMat);
+        const rearWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.22, 0.56), matVanWindows), 30, vehicleEdgeMat);
         rearWind.rotation.y = Math.PI;
         rearWind.position.set(0, 1.40, -1.525);
         vg.add(rearWind);
 
         [-0.72, 0.72].forEach((sx) => {
-          const sw = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.52), matAE86Windows);
+          const sw = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.52), matVanWindows);
           sw.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
           sw.position.set(sx, 1.40, -0.14);
           vg.add(sw);
         });
 
         // Bumpers & taillights
-        const fBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matAE86Black), 26, vehicleEdgeMat);
+        const fBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matVanBlack), 26, vehicleEdgeMat);
         fBump.position.set(0, 0.34, 1.62);
         vg.add(fBump);
-        const rBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matAE86Black), 26, vehicleEdgeMat);
+        const rBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matVanBlack), 26, vehicleEdgeMat);
         rBump.position.set(0, 0.34, -1.62);
         vg.add(rBump);
 
         [-0.52, 0.52].forEach((lx) => {
-          const tl = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.06), matAE86Taillight));
+          const tl = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.06), matVanTaillight));
           tl.position.set(lx, 0.72, -1.63);
           vg.add(tl);
         });
@@ -3003,9 +3317,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         fg.add(deck);
 
         // Weathered wooden sleepers outside the road
+        const sleeperGeo = new THREE.BoxGeometry(0.24, 0.08, 2.25);
         for (let sx = -46; sx <= 46; sx += 0.85) {
           if (Math.abs(sx) < 3.6) continue;
-          const sleeper = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 2.25), matDarkWood), 35);
+          const sleeper = addEdges(new THREE.Mesh(sleeperGeo, matDarkWood), 35);
           sleeper.position.set(sx, 0.055, 0);
           fg.add(sleeper);
         }
@@ -3098,7 +3413,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
           const armPivot = new THREE.Group();
           armPivot.position.set(ps.armDir * 0.26, 0.86, 0);
-          armPivot.userData.dynamic = true;
 
           const armLen = 3.85;
           const armSegs = 8;
@@ -3118,15 +3432,16 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
           armPivot.rotation.z = ps.armDir * barrierAngle;
           pg.add(armPivot);
-          crossingBarrierArms.push({ pivot: armPivot, dir: ps.armDir });
-
           fg.add(pg);
+          bakeArchMaterialsForMerge(armPivot);
+          mergeStaticGroup(THREE, armPivot);
+          armPivot.userData.dynamic = true;
+          crossingBarrierArms.push({ pivot: armPivot, dir: ps.armDir });
         });
 
         // 2-Car Warm Yellow Japanese Commuter Train (Photo 2!)
         trainGroup = new THREE.Group();
         trainGroup.position.set(trainX, 0.10, 0);
-        trainGroup.userData.dynamic = true;
 
         const carLen = 14.5;
         const carH = 3.35;
@@ -3222,9 +3537,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             const tGlow = new THREE.Mesh(new THREE.PlaneGeometry(carLen - 1.2, 1.8), matWarmWinGlow);
             tGlow.rotation.y = rot;
             tGlow.position.set(0, 0.68 + 1.75, zFace + sz * 0.08);
-            tGlow.visible = false;
+            tGlow.userData.nightStatic = true;
             car.add(tGlow);
-            dynamicNightMeshes.push(tGlow);
           });
 
           // Cab headlights on leading nose (+X)
@@ -3248,6 +3562,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         trainGroup.add(coupler);
 
         fg.add(trainGroup);
+        bakeArchMaterialsForMerge(trainGroup);
+        const trainRes = mergeStaticGroup(THREE, trainGroup);
+        if (trainRes.nightGroup && trainRes.nightGroup.children.length > 0) {
+          trainRes.nightGroup.visible = THEMES[activeThemeName].isNight;
+          dynamicNightMeshes.push(trainRes.nightGroup);
+        }
+        trainGroup.userData.dynamic = true;
       }
 
       buildFumikiriAndTrain();
@@ -3470,12 +3791,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return mesh;
       }
 
+      const _tmpBox3 = new THREE.Box3();
+      const _tmpSphere = new THREE.Sphere();
       function sphereHitsBoxes(center, radius, boxList, extraMargin = 0.0) {
-        const expanded = new THREE.Box3();
-        const sphere = new THREE.Sphere(center, radius);
+        _tmpSphere.set(center, radius);
         for (let i = 0; i < boxList.length; i++) {
-          expanded.copy(boxList[i]).expandByScalar(extraMargin);
-          if (expanded.intersectsSphere(sphere)) return true;
+          _tmpBox3.copy(boxList[i]).expandByScalar(extraMargin);
+          if (_tmpBox3.intersectsSphere(_tmpSphere)) return true;
         }
         return false;
       }
@@ -3637,6 +3959,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const ROAD_PETAL_TARGET = 210;
       const fallenPetalMatrices = [[], [], []];
       const fpDummy = new THREE.Object3D();
+      const _tmpPetalPt = new THREE.Vector3();
       for (let i = 0; i < ROAD_PETAL_TARGET; i++) {
         const h1 = Math.sin(i * 91.7 + 13.4) * 43758.5453;
         const r1 = h1 - Math.floor(h1);
@@ -3654,12 +3977,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
         const rz = 55.0 - r2 * 104.0;
         if (rz < -21.8 && rz > -27.2) continue; // keep rails crisp
-        const pt = new THREE.Vector3(rx, 0.02, rz);
+        _tmpPetalPt.set(rx, 0.02, rz);
 
         if (
-          sphereHitsBoxes(pt, 0.35, fenceBoxes, 0.0) ||
-          sphereHitsBoxes(pt, 0.35, buildingBoxes, 0.0) ||
-          sphereHitsBoxes(pt, 0.35, obstacleBoxes, 0.0)
+          sphereHitsBoxes(_tmpPetalPt, 0.35, fenceBoxes, 0.0) ||
+          sphereHitsBoxes(_tmpPetalPt, 0.35, buildingBoxes, 0.0) ||
+          sphereHitsBoxes(_tmpPetalPt, 0.35, obstacleBoxes, 0.0)
         ) {
           continue;
         }
@@ -3685,7 +4008,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         world.add(inst);
       }
 
+      buildingBoxes.length = 0;
+      fenceBoxes.length = 0;
+      obstacleBoxes.length = 0;
+
       // 10B. STATIC GEOMETRY & EDGE MERGING (spatial buckets: south / mid / north)
+      bakeArchMaterialsForMerge(world);
       const worldMerge = mergeStaticGroup(THREE, world, {
         getBucket: (_obj, pos) => (pos.z > 18 ? 'south' : pos.z < -20 ? 'north' : 'mid')
       });
@@ -3726,7 +4054,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return tex;
       }
 
-      function makeHalftoneTextMat(tex, opacityMult = 1.0, dotSize = 5.8) {
+      function makeHalftoneTextMat(tex, opacityMult = 1.0, dotSize = 5.8, tintHex = null) {
+        const hasTint = tintHex !== null && tintHex !== undefined;
+        const tintColor = hasTint ? setColorSrgb(new THREE.Color(), tintHex) : new THREE.Color(0xffffff);
         return new THREE.ShaderMaterial({
           uniforms: {
             uMap: { value: tex },
@@ -3735,17 +4065,19 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uOpacityMult: { value: opacityMult },
             uUseSolid: { value: 0.0 },
             uSolidColor: { value: new THREE.Color(0x000000) },
-            uSolidBounds: { value: new THREE.Vector4(0, 0, 1, 1) }
+            uSolidBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+            uUseTint: { value: hasTint ? 1.0 : 0.0 },
+            uTintColor: { value: tintColor }
           },
           vertexShader: textHalftoneVert,
           fragmentShader: textHalftoneFrag,
           transparent: true,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side: THREE.FrontSide
         });
       }
 
-      function makeSolidHalftoneMat(colorHex, opacityMult = 1.0, dotSize = 5.8, boundsVec4 = null) {
+      function makeSolidHalftoneMat(colorHex, opacityMult = 1.0, dotSize = 5.8, boundsVec4 = null, side = THREE.DoubleSide) {
         const bounds = boundsVec4
           ? (boundsVec4.isVector4
               ? boundsVec4.clone()
@@ -3760,13 +4092,15 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uOpacityMult: { value: opacityMult },
             uUseSolid: { value: 1.0 },
             uSolidColor: { value: solidColor },
-            uSolidBounds: { value: bounds }
+            uSolidBounds: { value: bounds },
+            uUseTint: { value: 0.0 },
+            uTintColor: { value: new THREE.Color(0xffffff) }
           },
           vertexShader: textHalftoneVert,
           fragmentShader: textHalftoneFrag,
           transparent: true,
           depthWrite: false,
-          side: THREE.DoubleSide
+          side
         });
       }
 
@@ -3786,6 +4120,33 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(text, x, y + 2);
+      }
+
+      function drawStation1Mask(ctx, w, h) {
+        ctx.clearRect(0, 0, w, h);
+        const cx = w / 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.fillStyle = '#ffffff';
+        ctx.lineWidth = 8;
+        const m = 48, tick = 52;
+        ctx.beginPath();
+        ctx.moveTo(m, m + tick); ctx.lineTo(m, m); ctx.lineTo(m + tick, m);
+        ctx.moveTo(w - m - tick, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, m + tick);
+        ctx.moveTo(m, h - m - tick); ctx.lineTo(m, h - m); ctx.lineTo(m + tick, h - m);
+        ctx.moveTo(w - m - tick, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - tick);
+        ctx.stroke();
+
+        ctx.font = `700 31px ${monoFont}`;
+        const bw = ctx.measureText('[ RECRUITING ]').width + 40;
+        ctx.fillRect(cx - bw / 2, 91, bw, 54);
+
+        ctx.font = `900 185px ${displayFont}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('anime realm', cx, 295);
+
+        ctx.font = `900 96px ${displayFont}`;
+        ctx.fillText('tech team', cx, 445);
       }
 
       function drawStation1(ctx, w, h, layer, isNight) {
@@ -3977,6 +4338,36 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.fillText('apply now', w / 2, h / 2 + 4);
       }
 
+      function drawExploreButtonFace(ctx, w, h, hovered = false) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = hovered ? '#f4b459' : '#fbf1dc';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.lineWidth = 18;
+        ctx.strokeStyle = '#2c221d';
+        ctx.strokeRect(9, 9, w - 18, h - 18);
+
+        ctx.font = `900 62px ${displayFont}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = '#fbf1dc';
+        ctx.strokeText('explore castle', w / 2, 92);
+        ctx.fillStyle = '#2c221d';
+        ctx.fillText('explore castle', w / 2, 92);
+
+        const pillW = 544;
+        const pillH = 54;
+        const pillX = (w - pillW) / 2;
+        const pillY = 148;
+        ctx.fillStyle = '#2c221d';
+        ctx.fillRect(pillX, pillY, pillW, pillH);
+
+        ctx.font = `700 25px ${monoFont}`;
+        ctx.fillStyle = hovered ? '#fff9ee' : '#f4b459';
+        ctx.fillText('PREVIEW · LOGIN TO APPLY', w / 2, pillY + pillH / 2 + 2);
+      }
+
       const stations = [];
       let applyBtnGroup = null;
       let applyBtnHitMesh = null;
@@ -3984,6 +4375,19 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let applyBtnMatBack = null;
       let applyBtnTexNormal = null;
       let applyBtnTexHover = null;
+      let exploreBtnTexNormal = null;
+      let exploreBtnTexHover = null;
+
+      function getActiveBtnTex(hovered) {
+        if (exploreMode) {
+          return hovered ? exploreBtnTexHover : exploreBtnTexNormal;
+        }
+        return hovered ? applyBtnTexHover : applyBtnTexNormal;
+      }
+
+      function isStationHiddenForExplore(idx) {
+        return exploreMode && idx > 0;
+      }
 
       function zToOverworldProgress(camZ) {
         return clamp((CAM_Z_START - camZ) / (CAM_Z_START - CAM_Z_END), 0, 1);
@@ -3999,6 +4403,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         drawFn,
         isDestination = false,
         solidBacking = null,
+        tintedMask = null,
         stopU = 0
       }) {
         const group = new THREE.Group();
@@ -4011,13 +4416,18 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         let matMid;
         let matBack;
+        let maskTex = null;
         let daySet = null;
         let nightSet = null;
         let nightFront = null;
 
         if (solidBacking) {
-          matMid = makeSolidHalftoneMat(solidBacking.accentDay, 0.96, 6.0, solidBacking.bounds);
-          matBack = makeSolidHalftoneMat(solidBacking.shadowDay, 0.92, 6.4, solidBacking.bounds);
+          matMid = makeSolidHalftoneMat(solidBacking.accentDay, 0.96, 6.0, solidBacking.bounds, THREE.FrontSide);
+          matBack = makeSolidHalftoneMat(solidBacking.shadowDay, 0.92, 6.4, solidBacking.bounds, THREE.FrontSide);
+        } else if (tintedMask) {
+          maskTex = createCanvasTex(texW, texH, (c, w, h) => tintedMask.drawMaskFn(c, w, h), textAniso);
+          matMid = makeHalftoneTextMat(maskTex, 0.96, 6.0, tintedMask.accentDay);
+          matBack = makeHalftoneTextMat(maskTex, 0.92, 6.4, tintedMask.shadowDay);
         } else {
           const dayAccent = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'accent', false), textAniso);
           const dayShadow = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'shadow', false), textAniso);
@@ -4050,6 +4460,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           isDestination,
           wasHidden: false,
           solidBacking,
+          tintedMask,
           materials: [matFront, matMid, matBack],
           dayFront,
           daySet,
@@ -4072,6 +4483,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           disposeTextures() {
             if (dayFront) dayFront.dispose();
             if (nightFront) nightFront.dispose();
+            if (maskTex) maskTex.dispose();
             if (daySet) {
               for (let k = 0; k < daySet.length; k++) daySet[k].dispose();
             }
@@ -4090,27 +4502,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let viewportH = initH;
       let lastViewportW = viewportW;
       let lastViewportH = viewportH;
+      let canvasRect = canvas.getBoundingClientRect();
+      let cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
 
-      function updateResponsiveLayout() {
-        const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
-        const h = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
-        viewportW = w;
-        viewportH = h;
-        lastViewportW = w;
-        lastViewportH = h;
-        const aspect = w / h;
-
-        const fov = aspect < 1.0 ? Math.min(62, 46 + (1.0 - aspect) * 28) : 46;
-        baseFov = fov;
-        camera.fov = fov;
-        camera.aspect = aspect;
-        camera.updateProjectionMatrix();
-
-        const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, perfTier.maxDpr);
-        fpsWatchdog.setBaseDpr(maxAllowedDpr);
-        renderer.setPixelRatio(fpsWatchdog.getCurrentDpr());
-        renderer.setSize(w, h, false);
-
+      function updateStationLayout(aspect = viewportW / Math.max(1, viewportH), fov = baseFov) {
         const vHalfRad = THREE.MathUtils.degToRad(fov * 0.5);
         const visibleWidthAtFocus = 2 * 11.2 * Math.tan(vHalfRad) * aspect;
         const textScale = clamp((visibleWidthAtFocus * 0.88) / 6.1, 0.56, 1.0);
@@ -4128,11 +4523,51 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
 
         if (applyBtnGroup) {
-          const btnScale = clamp(destScale * 1.0, 0.72, 1.0);
+          const btnScale = clamp(destScale * (exploreMode ? 1.12 : 1.0), 0.76, 1.14);
           applyBtnGroup.scale.setScalar(btnScale);
-          const s4Y = 2.06 + 0.18 * destScale;
-          applyBtnGroup.position.y = s4Y - (0.825 * destScale + 0.43 * btnScale + 0.10);
+          if (exploreMode) {
+            applyBtnGroup.position.y = 1.92;
+          } else {
+            const s4Y = 2.06 + 0.18 * destScale;
+            applyBtnGroup.position.y = s4Y - (0.825 * destScale + 0.43 * btnScale + 0.10);
+          }
         }
+      }
+
+      function updateResponsiveLayout() {
+        const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+        const h = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
+        viewportW = w;
+        viewportH = h;
+        lastViewportW = w;
+        lastViewportH = h;
+        canvasRect = canvas.getBoundingClientRect();
+        cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const aspect = w / h;
+
+        const fov = aspect < 1.0 ? Math.min(62, 46 + (1.0 - aspect) * 28) : 46;
+        baseFov = fov;
+        if (camera.fov !== fov || camera.aspect !== aspect) {
+          camera.fov = fov;
+          camera.aspect = aspect;
+          camera.updateProjectionMatrix();
+        }
+
+        const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, perfTier.maxDpr);
+        fpsWatchdog.setBaseDpr(maxAllowedDpr);
+        const nextDpr = fpsWatchdog.getCurrentDpr();
+        if (nextDpr !== lastAppliedDpr) {
+          lastAppliedDpr = nextDpr;
+          renderer.setPixelRatio(nextDpr);
+        }
+        if (w !== lastSizedW || h !== lastSizedH) {
+          lastSizedW = w;
+          lastSizedH = h;
+          renderer.setSize(w, h, false);
+        }
+
+        updateStationLayout(aspect, fov);
+        if (castle && typeof castle.onResize === 'function') castle.onResize();
       }
 
       function syncStationTexturesForTheme(isNight) {
@@ -4148,6 +4583,16 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
               st.materials[2].uniforms.uSolidColor.value,
               isNight ? st.solidBacking.shadowNight : st.solidBacking.shadowDay
             );
+          } else if (st.tintedMask) {
+            st.materials[0].uniforms.uMap.value = isNight ? st.getNightFront() : st.dayFront;
+            setColorSrgb(
+              st.materials[1].uniforms.uTintColor.value,
+              isNight ? st.tintedMask.accentNight : st.tintedMask.accentDay
+            );
+            setColorSrgb(
+              st.materials[2].uniforms.uTintColor.value,
+              isNight ? st.tintedMask.shadowNight : st.tintedMask.shadowDay
+            );
           } else {
             const set = isNight ? st.getNightSet() : st.daySet;
             for (let k = 0; k < 3; k++) {
@@ -4157,13 +4602,26 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
       }
 
+      let stationsBuilt = false;
+      let stationsReveal = 0.0;
+      const STATIONS_REVEAL_DURATION = 0.85;
+
       function buildAll3DStations() {
         if (isDisposedRef.current) return;
+        stationsBuilt = true;
+        stationsReveal = 0.0;
 
         stations.push(createStackedStation({
           z: 44.0, y: 2.02, width: 6.0, height: 2.72,
           texW: 1280, texH: 580, drawFn: drawStation1, isDestination: false,
-          stopU: 0.0
+          stopU: 0.0,
+          tintedMask: {
+            drawMaskFn: drawStation1Mask,
+            accentDay: 0xedb8c4,
+            accentNight: 0xff9ee5,
+            shadowDay: 0x2c221d,
+            shadowNight: 0x080916
+          }
         }));
 
         stations.push(createStackedStation({
@@ -4208,9 +4666,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         applyBtnTexNormal = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, false), textAniso);
         applyBtnTexHover = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, true), textAniso);
+        exploreBtnTexNormal = createCanvasTex(680, 240, (c, w, h) => drawExploreButtonFace(c, w, h, false), textAniso);
+        exploreBtnTexHover = createCanvasTex(680, 240, (c, w, h) => drawExploreButtonFace(c, w, h, true), textAniso);
 
-        applyBtnMatFront = makeHalftoneTextMat(applyBtnTexNormal, 1.0, 5.4);
-        applyBtnMatBack = makeSolidHalftoneMat(0x2c221d, 0.98, 5.8, new THREE.Vector4(0, 0, 1, 1));
+        applyBtnMatFront = makeHalftoneTextMat(getActiveBtnTex(false), 1.0, 5.4);
+        applyBtnMatBack = makeSolidHalftoneMat(0x2c221d, 0.98, 5.8, new THREE.Vector4(0, 0, 1, 1), THREE.FrontSide);
 
         applyBtnGroup = new THREE.Group();
         applyBtnGroup.position.set(0, 0.885, -49.32);
@@ -4229,7 +4689,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         station4.materials.push(applyBtnMatFront, applyBtnMatBack);
 
         syncStationTexturesForTheme(THEMES[activeThemeName].isNight);
-        updateResponsiveLayout();
+        updateStationLayout();
       }
 
       if (document.fonts && document.fonts.ready) {
@@ -4278,16 +4738,29 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       // 12B. UNDERGROUND INFINITY CASTLE REALM (LAZILY DYNAMICALLY IMPORTED)
       let castle = null;
+      let castleModPromise = null;
       let castlePromise = null;
       let castlePrewarmScheduled = false;
       let castleIdleHandle = null;
       let castleIdleIsRic = false;
       let enteringCastlePending = false;
 
+      function prefetchCastleChunk() {
+        if (!castleModPromise && !castle && !isDisposedRef.current) {
+          castleModPromise = import('./infinityCastle').catch((e) => {
+            castleModPromise = null;
+            throw e;
+          });
+        }
+        return castleModPromise;
+      }
+
       function ensureCastleLoaded() {
         if (castle) return Promise.resolve(castle);
         if (castlePromise) return castlePromise;
-        castlePromise = import('./infinityCastle')
+        const modP = prefetchCastleChunk();
+        if (!modP) return Promise.resolve(null);
+        castlePromise = modP
           .then((mod) => {
             if (isDisposedRef.current) return null;
             const built = mod.buildInfinityCastle(THREE, scene, renderer, {
@@ -4305,6 +4778,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
               maxAnisotropy: maxAniso
             });
             if (isDisposedRef.current) {
+              if (built && typeof built.dispose === 'function') built.dispose();
               if (built && built.castleRoot) disposeSceneTree(built.castleRoot);
               if (built && built.descentShaftGroup) disposeSceneTree(built.descentShaftGroup);
               return null;
@@ -4320,27 +4794,30 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       }
 
       function scheduleCastlePrewarm() {
-        if (castlePrewarmScheduled || castle || castlePromise || isDisposedRef.current) return;
+        if (castlePrewarmScheduled || castle || castlePromise || castleModPromise || isDisposedRef.current) return;
         castlePrewarmScheduled = true;
         if (typeof window.requestIdleCallback === 'function') {
           castleIdleIsRic = true;
           castleIdleHandle = window.requestIdleCallback(() => {
             castleIdleHandle = null;
-            if (!isDisposedRef.current) ensureCastleLoaded().catch(() => {});
+            if (!isDisposedRef.current) prefetchCastleChunk()?.catch(() => {});
           }, { timeout: 2500 });
         } else {
           castleIdleIsRic = false;
           castleIdleHandle = window.setTimeout(() => {
             castleIdleHandle = null;
-            if (!isDisposedRef.current) ensureCastleLoaded().catch(() => {});
+            if (!isDisposedRef.current) prefetchCastleChunk()?.catch(() => {});
           }, 600);
         }
       }
 
       let sceneMode = 'overworld'; // 'overworld' | 'descending' | 'castle' | 'ascending'
       let transitionT = 0;
-      const DESCENT_DURATION = 1.9;
-      const ASCENT_DURATION = 1.4;
+      const DESCENT_DURATION = 3.6;
+      const ASCENT_DURATION = 2.4;
+      let castleIntroReveal = 1.0;
+      const CASTLE_INTRO_REVEAL_DURATION = 0.52;
+      const isPhoneLayout = () => viewportW < 768;
       const _blendBg = new THREE.Color();
       const _blendFog = new THREE.Color();
       const _castleBgColor = new THREE.Color(CASTLE_BG_HEX);
@@ -4367,6 +4844,15 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (applyBtnGroup && !visible) applyBtnGroup.visible = false;
       }
 
+      let lastVeilOpacity = -1;
+      function emitVeilOpacity(op) {
+        const rounded = Number((op || 0).toFixed(3));
+        if (rounded !== lastVeilOpacity) {
+          lastVeilOpacity = rounded;
+          if (onVeilOpacity) onVeilOpacity(rounded);
+        }
+      }
+
       function startCastleDescent() {
         if (isDisposedRef.current || !castle || sceneMode !== 'overworld') return;
         cancelAutoScroll();
@@ -4378,12 +4864,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         isHoveringApply = false;
         isHoveringStation = false;
         applyButtonInteractable = false;
-        document.body.style.cursor = 'default';
-        if (applyBtnMatFront) applyBtnMatFront.uniforms.uMap.value = applyBtnTexNormal;
+        pointerDirty = false;
+        setBodyCursor('default');
+        if (applyBtnMatFront) applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(false);
 
+        castle.prepareForDescent?.(camera);
         castle.castleRoot.visible = false;
         castle.descentShaftGroup.visible = true;
-        document.documentElement.style.setProperty('--biwa-veil', '0');
+        emitVeilOpacity(0);
         if (onModeChange) onModeChange('descending');
       }
 
@@ -4427,13 +4915,23 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let touchStartX = 0;
       let touchStartY = 0;
       let lastTriggerTime = 0;
+      let lastCursor = 'default';
+      let pendingPointerX = 0;
+      let pendingPointerY = 0;
+      let pointerDirty = false;
+
+      function setBodyCursor(next) {
+        if (next !== lastCursor) {
+          lastCursor = next;
+          document.body.style.cursor = next;
+        }
+      }
 
       function updatePointer(clientX, clientY) {
-        const rect = canvas.getBoundingClientRect();
-        const rw = Math.max(1, rect.width || viewportW);
-        const rh = Math.max(1, rect.height || viewportH);
-        pointer.x = ((clientX - rect.left) / rw) * 2 - 1;
-        pointer.y = -((clientY - rect.top) / rh) * 2 + 1;
+        const rw = Math.max(1, canvasRect.width || viewportW);
+        const rh = Math.max(1, canvasRect.height || viewportH);
+        pointer.x = ((clientX - canvasRect.left) / rw) * 2 - 1;
+        pointer.y = -((clientY - canvasRect.top) / rh) * 2 + 1;
       }
 
       function findHitClickableStation() {
@@ -4462,17 +4960,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return bestIdx;
       }
 
-      function handlePointerMove(e) {
-        if (e.pointerType === 'touch') return;
-        if (sceneMode !== 'overworld') {
-          if (isHoveringApply || isHoveringStation) {
-            isHoveringApply = false;
-            isHoveringStation = false;
-            document.body.style.cursor = 'default';
-          }
-          return;
-        }
-        updatePointer(e.clientX, e.clientY);
+      function processPointerHover() {
+        pointerDirty = false;
+        if (sceneMode !== 'overworld' || interactionLocked) return;
+        updatePointer(pendingPointerX, pendingPointerY);
+        camera.updateMatrixWorld();
         raycaster.setFromCamera(pointer, camera);
 
         const hitApply =
@@ -4483,13 +4975,30 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (hitApply !== isHoveringApply) {
           isHoveringApply = hitApply;
           if (applyBtnMatFront) {
-            applyBtnMatFront.uniforms.uMap.value = hitApply ? applyBtnTexHover : applyBtnTexNormal;
+            applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(hitApply);
           }
         }
-        if (hitStation !== isHoveringStation || hitApply || (!hitApply && !hitStation)) {
-          isHoveringStation = hitStation;
-          document.body.style.cursor = hitApply || hitStation ? 'pointer' : 'default';
+        isHoveringStation = hitStation;
+        setBodyCursor(hitApply || hitStation ? 'pointer' : 'default');
+      }
+
+      function handlePointerMove(e) {
+        if (e.pointerType === 'touch') return;
+        if (sceneMode !== 'overworld' || interactionLocked) {
+          pointerDirty = false;
+          if (isHoveringApply || isHoveringStation) {
+            isHoveringApply = false;
+            isHoveringStation = false;
+            if (applyBtnMatFront) {
+              applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(false);
+            }
+            setBodyCursor('default');
+          }
+          return;
         }
+        pendingPointerX = e.clientX;
+        pendingPointerY = e.clientY;
+        pointerDirty = true;
       }
 
       function handlePointerDown(e) {
@@ -4498,8 +5007,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       }
 
       function tryTriggerInteraction(e) {
-        if (sceneMode !== 'overworld') return;
-        if (e.target && e.target.closest && e.target.closest('button, a, #applyModal, header')) return;
+        if (sceneMode !== 'overworld' || interactionLocked) return;
+        if (e.target && e.target.closest && e.target.closest('button, a, #applyModal, header, [data-gate-overlay]')) return;
         const now = performance.now();
         if (now - lastTriggerTime < 250) return;
 
@@ -4518,11 +5027,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (stationIdx >= 0) {
           const st = stations[stationIdx];
           lastTriggerTime = now;
+          const phone = isPhoneLayout();
           if (currentProgress < st.stopU - 0.06) {
-            scrollToProgress(st.stopU, 850);
+            scrollToProgress(st.stopU, phone ? 1350 : 850);
+          } else if (exploreMode && stationIdx === 0) {
+            scrollToProgress(1.0, phone ? 2200 : 1450);
           } else if (stationIdx < stations.length - 1) {
             const nextStation = stations[stationIdx + 1];
-            scrollToProgress(nextStation.stopU, 1050);
+            scrollToProgress(nextStation.stopU, phone ? 1650 : 1050);
           }
         }
       }
@@ -4542,11 +5054,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let petalsEnabled = true;
       let targetProgress = 0;
       let currentProgress = 0;
+      let hasAppliedTheme = false;
 
       function applyTheme(name) {
+        if (name === activeThemeName && hasAppliedTheme) return;
         const t = THEMES[name];
         if (!t) return;
         activeThemeName = name;
+        hasAppliedTheme = true;
 
         skyUniforms.uSkyTop.value.copy(t.skyTop);
         skyUniforms.uSkyBottom.value.copy(t.skyBottom);
@@ -4557,6 +5072,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (sceneMode === 'overworld') {
           starField.visible = t.isNight;
           moonGroup.visible = t.isNight;
+          if (t.isNight) {
+            const camZ = camera.position.z;
+            starField.position.set(0, 0, camZ);
+            moonGroup.position.set(6.8, 13.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
+          }
           scene.background.setHex(t.fogHex);
           scene.fog.color.setHex(t.fogHex);
         }
@@ -4574,12 +5094,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         centerDashMat.color.setHex(t.roadDashHex);
         edgeInkMat.color.setHex(t.inkHex);
         vehicleEdgeMat.color.setHex(t.inkHex);
+        ae86EdgeMat.color.setHex(t.inkHex);
         barkEdgeMat.color.setHex(t.inkHex);
         solidInkMat.color.setHex(t.inkHex);
-        catEyeMat.color.setHex(t.catEyeHex);
 
         matAE86Headlight.color.setHex(t.isNight ? 0xfff4bd : 0xfef5dc);
         matAE86Taillight.color.setHex(t.isNight ? 0xff463a : 0xc94d42);
+        matVanTaillight.color.setHex(t.isNight ? 0xff463a : 0xc94d42);
         matAE86TurnLight.color.setHex(t.isNight ? 0xffaa38 : 0xe69a3e);
 
         sakuraMat.uniforms.uHighlightColor.value.copy(t.sakuraHighlight);
@@ -4606,12 +5127,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           winMatRisoLit[2].map = winTexRiso;
           winMatRisoOff.map = winTexRiso;
         }
-        winMatShojiLit.needsUpdate = true;
-        winMatShojiOff.needsUpdate = true;
-        winMatRisoLit[0].needsUpdate = true;
-        winMatRisoLit[1].needsUpdate = true;
-        winMatRisoLit[2].needsUpdate = true;
-        winMatRisoOff.needsUpdate = true;
 
         matLanternCream.color.setHex(t.isNight ? 0xffd278 : 0xf6e6c8);
         matLanternRed.color.setHex(t.isNight ? 0xff6e54 : 0xc95a4c);
@@ -4619,7 +5134,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         matLanternOrange.color.setHex(t.isNight ? 0xff9242 : 0xef8242);
 
         matVendingFront.map = t.isNight ? getVendTexNight() : vendTexDay;
-        matVendingFront.needsUpdate = true;
 
         for (let i = 0; i < themedSignMats.length; i++) {
           const s = themedSignMats[i];
@@ -4629,7 +5143,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           } else {
             s.mat.map = s.dayTex;
           }
-          s.mat.needsUpdate = true;
         }
 
         matLampLens.color.setHex(t.isNight ? t.lampLensOnHex : t.lampLensOffHex);
@@ -4667,7 +5180,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         cancelAutoScroll();
 
         const clampedU = clamp(targetU, 0, 1);
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const maxScroll = cachedMaxScroll;
         const targetY = Math.round(clampedU * maxScroll);
         const startY = window.scrollY;
         const deltaY = targetY - startY;
@@ -4688,11 +5201,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
           const elapsed = now - startTime;
           const t = clamp(elapsed / dur, 0, 1);
-          const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          // Sine ease-in-out has a gentler, steadier mid-cruise velocity (pi/2 vs 3.0 for cubic)
+          // so button-triggered camera flights feel like a natural, unhurried scroll.
+          const ease = 0.5 - 0.5 * Math.cos(Math.PI * t);
           const nextY = startY + deltaY * ease;
           window.scrollTo(0, nextY);
-          const curMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-          targetProgress = clamp(nextY / curMax, 0, 1);
+          targetProgress = clamp(nextY / cachedMaxScroll, 0, 1);
 
           if (t < 1) {
             autoScrollRafId = requestAnimationFrame(step);
@@ -4730,8 +5244,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function syncScrollTarget(snap = false) {
         if (sceneMode === 'descending' || sceneMode === 'ascending') return;
         if (formFocused && perfTier.isMobile) return;
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        targetProgress = clamp(window.scrollY / maxScroll, 0, 1);
+        targetProgress = clamp(window.scrollY / cachedMaxScroll, 0, 1);
         if (snap) {
           currentProgress = targetProgress;
         }
@@ -4773,9 +5286,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const clock = new THREE.Clock();
       let lastFrameTime = 0;
       let isPaused = false;
+      let isContextLost = false;
       let lastReportedProgress = -1;
       let lastShowScrollPrompt = true;
       let lastShowBackToTop = false;
+      let lastBeaconsActive = false;
+      let lastFlashPhase = -1;
 
       const castleFrameOut = {
         progress: 0,
@@ -4814,7 +5330,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             cancelAnimationFrame(rafId);
             rafId = 0;
           }
-        } else if (isPaused) {
+        } else if (isPaused && !isContextLost) {
           isPaused = false;
           lastFrameTime = clock.getElapsedTime();
           fpsWatchdog.reset();
@@ -4824,6 +5340,28 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
       }
       document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      function handleContextLost(e) {
+        e.preventDefault();
+        isContextLost = true;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      }
+
+      function handleContextRestored() {
+        if (isDisposedRef.current) return;
+        isContextLost = false;
+        lastFrameTime = clock.getElapsedTime();
+        fpsWatchdog.reset();
+        if (!isPaused && !document.hidden && !rafId) {
+          rafId = requestAnimationFrame(animate);
+        }
+      }
+
+      canvas.addEventListener('webglcontextlost', handleContextLost);
+      canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
       function updateFumikiriAndTrain(camZ, dt, t) {
         if (!trainGroup) return;
@@ -4874,28 +5412,41 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         const wantBarriersDown = (trainState === 'warning' || trainState === 'passing') && !walkerNearCrossing;
         const targetAngle = wantBarriersDown ? 0.0 : 1.42;
-        barrierAngle += (targetAngle - barrierAngle) * (1 - Math.exp(-4.5 * dt));
-        for (let i = 0; i < crossingBarrierArms.length; i++) {
-          const arm = crossingBarrierArms[i];
-          arm.pivot.rotation.z = arm.dir * barrierAngle;
+        const nextAngle = barrierAngle + (targetAngle - barrierAngle) * (1 - Math.exp(-4.5 * dt));
+        if (Math.abs(nextAngle - barrierAngle) > 0.0002) {
+          barrierAngle = nextAngle;
+          for (let i = 0; i < crossingBarrierArms.length; i++) {
+            const arm = crossingBarrierArms[i];
+            arm.pivot.rotation.z = arm.dir * barrierAngle;
+          }
+        } else if (barrierAngle !== targetAngle) {
+          barrierAngle = targetAngle;
+          for (let i = 0; i < crossingBarrierArms.length; i++) {
+            const arm = crossingBarrierArms[i];
+            arm.pivot.rotation.z = arm.dir * barrierAngle;
+          }
         }
 
         // Alternating flashing red crossing beacons whenever warning or passing!
         const beaconsActive = trainState === 'warning' || trainState === 'passing' || trainState === 'clearing';
-        const flashPhase = Math.floor(t * 2.8) % 2;
-        for (let i = 0; i < crossingBeaconLamps.length; i++) {
-          const lamp = crossingBeaconLamps[i];
-          const lit = beaconsActive && (lamp.phase === flashPhase);
-          lamp.mat.color.setHex(lit ? 0xff453a : 0x471d1a);
-        }
-        for (let i = 0; i < crossingBeaconHalos.length; i++) {
-          const halo = crossingBeaconHalos[i];
-          halo.mesh.visible = beaconsActive && (halo.phase === flashPhase);
+        const flashPhase = beaconsActive ? (Math.floor(t * 2.8) % 2) : -1;
+        if (beaconsActive !== lastBeaconsActive || flashPhase !== lastFlashPhase) {
+          lastBeaconsActive = beaconsActive;
+          lastFlashPhase = flashPhase;
+          for (let i = 0; i < crossingBeaconLamps.length; i++) {
+            const lamp = crossingBeaconLamps[i];
+            const lit = beaconsActive && (lamp.phase === flashPhase);
+            lamp.mat.color.setHex(lit ? 0xff453a : 0x471d1a);
+          }
+          for (let i = 0; i < crossingBeaconHalos.length; i++) {
+            const halo = crossingBeaconHalos[i];
+            halo.mesh.visible = beaconsActive && (halo.phase === flashPhase);
+          }
         }
       }
 
       function animate() {
-        if (isDisposedRef.current || isPaused) return;
+        if (isDisposedRef.current || isPaused || isContextLost) return;
         rafId = requestAnimationFrame(animate);
         const t = clock.getElapsedTime();
         const dt = Math.min(0.05, Math.max(0.001, t - lastFrameTime));
@@ -4914,8 +5465,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
 
           skyDome.position.set(0, 0, camZ);
-          starField.position.set(0, 0, camZ);
-          moonGroup.position.set(6.8, 13.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
+          if (starField.visible) {
+            starField.position.set(0, 0, camZ);
+          }
+          if (moonGroup.visible) {
+            moonGroup.position.set(6.8, 13.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
+          }
 
           updateFumikiriAndTrain(camZ, dt, t);
 
@@ -4942,6 +5497,42 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             onProgress(currentProgress);
           }
 
+          if (stationsBuilt && stationsReveal < 1.0) {
+            stationsReveal = Math.min(1.0, stationsReveal + dt / STATIONS_REVEAL_DURATION);
+          }
+          const smoothStationsReveal = stationsReveal * stationsReveal * (3 - 2 * stationsReveal);
+          const stationIntroDissolve = stationsBuilt ? 1.0 - smoothStationsReveal : 1.0;
+
+          if (ae86Loaded && ae86Reveal < 1.0) {
+            ae86Reveal = Math.min(1.0, ae86Reveal + dt / 0.85);
+            const smoothAe86 = ae86Reveal * ae86Reveal * (3 - 2 * ae86Reveal);
+            ae86DissolveUniform.value = 1.0 - smoothAe86;
+            ae86EdgeMat.opacity = 0.72 * smoothAe86;
+            matAE86Headlight.opacity = smoothAe86;
+            matAE86Taillight.opacity = smoothAe86;
+            matAE86TurnLight.opacity = smoothAe86;
+            if (ae86Reveal >= 1.0) {
+              matAE86Headlight.transparent = false;
+              matAE86Taillight.transparent = false;
+              matAE86TurnLight.transparent = false;
+              matAE86Headlight.needsUpdate = true;
+              matAE86Taillight.needsUpdate = true;
+              matAE86TurnLight.needsUpdate = true;
+            }
+          }
+
+          for (let i = pendingOverworldFades.length - 1; i >= 0; i--) {
+            const f = pendingOverworldFades[i];
+            f.progress = Math.min(1.0, f.progress + dt / f.duration);
+            const s = f.progress * f.progress * (3 - 2 * f.progress);
+            f.uniform.value = 1.0 - s;
+            if (f.progress >= 1.0) {
+              f.uniform.value = 0.0;
+              pendingOverworldFades.splice(i, 1);
+            }
+          }
+
+          const phoneOverworld = isPhoneLayout();
           for (let i = 0; i < stations.length; i++) {
             const st = stations[i];
             const d = camZ - st.z;
@@ -4949,7 +5540,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             let isVisible = true;
 
             if (st.isDestination) {
-              dissolve = clamp((d - 8.5) / (18.0 - 8.5), 0.0, 1.0);
+              dissolve = phoneOverworld
+                ? clamp((d - 10.6) / (15.5 - 10.6), 0.0, 1.0)
+                : clamp((d - 8.5) / (18.0 - 8.5), 0.0, 1.0);
+              dissolve = Math.max(dissolve, stationIntroDissolve);
               isVisible = dissolve < 0.995;
               applyButtonInteractable = dissolve < 0.22;
             } else {
@@ -4957,16 +5551,23 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
                 dissolve = 1.0;
                 isVisible = false;
               } else {
-                const farDissolve = i === 0 ? 0.0 : clamp((d - 16.5) / (26.0 - 16.5), 0.0, 1.0);
-                const nearDissolve = clamp((11.0 - d) / (11.0 - 0.5), 0.0, 1.0);
-                dissolve = Math.max(farDissolve, nearDissolve);
+                const farDissolve = i === 0
+                  ? 0.0
+                  : phoneOverworld
+                    ? clamp((d - 14.5) / (19.5 - 14.5), 0.0, 1.0)
+                    : clamp((d - 16.5) / (26.0 - 16.5), 0.0, 1.0);
+                const nearDissolve = phoneOverworld
+                  ? clamp((11.0 - d) / (11.0 - 5.0), 0.0, 1.0)
+                  : clamp((11.0 - d) / (11.0 - 0.5), 0.0, 1.0);
+                dissolve = Math.max(farDissolve, nearDissolve, stationIntroDissolve);
                 isVisible = dissolve < 0.995;
               }
             }
 
             const wasHidden = st.wasHidden;
+            const hideForExplore = isStationHiddenForExplore(i);
             st.currentDissolve = dissolve;
-            st.group.visible = isVisible;
+            st.group.visible = isVisible && !hideForExplore;
             if (st.isDestination && applyBtnGroup) {
               applyBtnGroup.visible = isVisible;
             }
@@ -4979,9 +5580,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             }
           }
 
-          if (applyBtnGroup) {
+          if (applyBtnGroup && applyBtnGroup.visible) {
             const targetZ = isHoveringApply ? -49.02 : -49.32;
-            applyBtnGroup.position.z += (targetZ - applyBtnGroup.position.z) * (1 - Math.exp(-12.0 * dt));
+            if (Math.abs(targetZ - applyBtnGroup.position.z) > 0.0002) {
+              applyBtnGroup.position.z += (targetZ - applyBtnGroup.position.z) * (1 - Math.exp(-12.0 * dt));
+            } else {
+              applyBtnGroup.position.z = targetZ;
+            }
+          }
+
+          if (pointerDirty) {
+            processPointerHover();
           }
 
           if (petalsEnabled) {
@@ -5033,10 +5642,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           camera.fov = baseFov + pose.fovBoost;
           camera.updateProjectionMatrix();
 
-          document.documentElement.style.setProperty(
-            '--biwa-veil',
-            (pose.veilOpacity || 0).toFixed(3)
-          );
+          emitVeilOpacity(pose.veilOpacity || 0);
 
           const stationFade = clamp(transitionT / 0.24, 0, 1);
           for (let i = 0; i < stations.length; i++) {
@@ -5050,16 +5656,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
           if (applyBtnGroup) {
             applyBtnGroup.visible = stationFade < 0.92;
-            if (applyBtnMatFront) applyBtnMatFront.uniforms.uDissolve.value = stationFade;
-            if (applyBtnMatBack) applyBtnMatBack.uniforms.uDissolve.value = stationFade;
           }
 
           const atm = pose.atmosphereBlend;
-          _blendBg.copy(_overworldFogColor).lerp(_castleBgColor, atm);
+          _blendBg.copy(_overworldFogColor).lerp(_castleFogColor, atm);
           _blendFog.copy(_overworldFogColor).lerp(_castleFogColor, atm);
           scene.background.copy(_blendBg);
           scene.fog.color.copy(_blendFog);
-          scene.fog.density = THREE.MathUtils.lerp(0.0112, 0.0096, atm);
+          scene.fog.density = THREE.MathUtils.lerp(0.0112, 0.0115, atm);
 
           // Clean street-to-shaft handoff: hide Sakura Street the exact instant camera drops into the open trapdoor
           // (zero asphalt underside clipping!), and only reveal Castle interior once inside the shaft!
@@ -5071,15 +5675,18 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           moonGroup.visible = !belowStreet && isNightNow;
           airPetalMesh.visible = !belowStreet && petalsEnabled;
           castle.castleRoot.visible = belowStreet;
-          castle.updateCastleEffects(camera, t, dt, 1.0);
+          if (belowStreet) {
+            castle.updateCastleEffects(camera, t, dt, 1.0);
+          }
 
           if (sceneMode === 'descending' && transitionT >= 1) {
             sceneMode = 'castle';
-            document.documentElement.style.setProperty('--biwa-veil', '0');
+            castleIntroReveal = 0.0;
+            emitVeilOpacity(0);
             setOverworldVisibility(false);
             castle.castleRoot.visible = true;
             castle.descentShaftGroup.visible = false;
-            scene.background.copy(_castleBgColor);
+            scene.background.copy(_castleFogColor);
             scene.fog.color.copy(_castleFogColor);
             scene.fog.density = 0.0115;
             targetProgress = 0;
@@ -5087,7 +5694,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             if (onModeChange) onModeChange('castle');
           } else if (sceneMode === 'ascending' && transitionT <= 0) {
             sceneMode = 'overworld';
-            document.documentElement.style.setProperty('--biwa-veil', '0');
+            emitVeilOpacity(0);
             castle.castleRoot.visible = false;
             castle.descentShaftGroup.visible = false;
             setOverworldVisibility(true);
@@ -5103,27 +5710,39 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
         } else if (sceneMode === 'castle' && castle) {
           currentProgress += (targetProgress - currentProgress) * (1 - Math.exp(-6.0 * dt));
-          const state = castle.evaluateCastleState(currentProgress, t);
+          const state = castle.evaluateCastleState(currentProgress, t, isPhoneLayout());
 
-          camera.position.copy(state.position);
-          camera.quaternion.copy(state.quaternion);
+          // Smoothly damp camera pose & FOV so curving off a jump path onto a corridor never snaps
+          const camPosAlpha = 1 - Math.exp(-14.0 * dt);
+          const camRotAlpha = 1 - Math.exp(-10.0 * dt);
+          camera.position.lerp(state.position, camPosAlpha);
+          camera.quaternion.slerp(state.quaternion, camRotAlpha);
           const desiredFov = baseFov + state.fovBoost;
-          if (Math.abs(camera.fov - desiredFov) > 0.04) {
-            camera.fov = desiredFov;
+          if (Math.abs(camera.fov - desiredFov) > 0.02) {
+            camera.fov += (desiredFov - camera.fov) * camRotAlpha;
             camera.updateProjectionMatrix();
           }
 
+          if (castleIntroReveal < 1.0) {
+            castleIntroReveal = Math.min(1.0, castleIntroReveal + dt / CASTLE_INTRO_REVEAL_DURATION);
+          }
+          const introSmooth = castleIntroReveal * castleIntroReveal * (3 - 2 * castleIntroReveal);
+          const introDissolve = state.activeStopIndex === 0 ? 1.0 - introSmooth : 0.0;
+          const effectiveDissolve = Math.max(state.activeDissolve, introDissolve);
+          const effectiveDepth =
+            introDissolve > state.activeDissolve ? -introDissolve : state.activeDepthProgress;
+
           const cardFocusAmt = state.isInSectionJump || state.activeStopIndex < 0
             ? 0.0
-            : clamp(1.0 - state.activeDissolve, 0, 1);
+            : clamp(1.0 - effectiveDissolve, 0, 1);
           castle.updateCastleEffects(camera, t, dt, cardFocusAmt);
 
           if (onCastleFrame) {
             castleFrameOut.progress = currentProgress;
             castleFrameOut.activeStopIndex = state.activeStopIndex;
-            castleFrameOut.activeDissolve = state.activeDissolve;
+            castleFrameOut.activeDissolve = effectiveDissolve;
             castleFrameOut.activePhase = state.activePhase;
-            castleFrameOut.activeDepthProgress = state.activeDepthProgress;
+            castleFrameOut.activeDepthProgress = effectiveDepth;
             castleFrameOut.currentSectionId = state.currentSectionId;
             castleFrameOut.isInSectionJump = state.isInSectionJump;
             castleFrameOut.jumpFromSection = state.jumpFromSection;
@@ -5134,6 +5753,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
 
         renderer.render(scene, camera);
+        if (!didEmitFirstFrame) {
+          didEmitFirstFrame = true;
+          if (onFirstFrame) onFirstFrame();
+        }
 
         if (devStats) {
           devStats.dpr = fpsWatchdog.getCurrentDpr();
@@ -5160,14 +5783,44 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
       }
 
+      function setExploreMode(enabled) {
+        const next = Boolean(enabled);
+        if (next === exploreMode) return;
+        exploreMode = next;
+        if (applyBtnMatFront) {
+          applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(isHoveringApply);
+        }
+        updateStationLayout();
+      }
+
+      function setInteractionLocked(locked) {
+        interactionLocked = Boolean(locked);
+        if (interactionLocked) {
+          pointerDirty = false;
+          if (isHoveringApply || isHoveringStation) {
+            isHoveringApply = false;
+            isHoveringStation = false;
+            if (applyBtnMatFront) {
+              applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(false);
+            }
+            setBodyCursor('default');
+          }
+        }
+      }
+
       return {
         applyTheme,
         setPetals,
         setFormFocused,
+        setExploreMode,
+        setInteractionLocked,
         enterCastle,
         exitCastle,
         scrollToProgress,
-        syncScrollNow: (snap = false) => syncScrollTarget(snap),
+        syncScrollNow: (snap = false) => {
+          cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          syncScrollTarget(snap);
+        },
         dispose() {
           isDisposedRef.current = true;
           cancelAutoScroll();
@@ -5182,14 +5835,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           if (canvasResizeObserver) {
             canvasResizeObserver.disconnect();
             canvasResizeObserver = null;
-          }
-          if (porygonIdleHandle !== null) {
-            if (porygonIdleIsRic && typeof window.cancelIdleCallback === 'function') {
-              window.cancelIdleCallback(porygonIdleHandle);
-            } else {
-              window.clearTimeout(porygonIdleHandle);
-            }
-            porygonIdleHandle = null;
           }
           if (castleIdleHandle !== null) {
             if (castleIdleIsRic && typeof window.cancelIdleCallback === 'function') {
@@ -5210,9 +5855,25 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           window.removeEventListener('pointerup', handlePointerUp);
           window.removeEventListener('click', tryTriggerInteraction);
           document.removeEventListener('visibilitychange', handleVisibilityChange);
-          document.body.style.cursor = 'default';
+          canvas.removeEventListener('webglcontextlost', handleContextLost);
+          canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+          setBodyCursor('default');
 
           disposeSceneTree(scene);
+          unbatchedArchMats.forEach((m) => {
+            try {
+              m.dispose();
+            } catch {
+              // ignore
+            }
+          });
+          unbatchedArchMats.clear();
+          try {
+            batchedArchMatFront.dispose();
+            batchedArchMatDouble.dispose();
+          } catch {
+            // ignore
+          }
 
           // Dispose any unattached lazy/swapped textures (day or night variants)
           safeDisposeTex(winTexRiso);
@@ -5234,6 +5895,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
           safeDisposeTex(applyBtnTexNormal);
           safeDisposeTex(applyBtnTexHover);
+          safeDisposeTex(exploreBtnTexNormal);
+          safeDisposeTex(exploreBtnTexHover);
           safeDisposeTex(dummySolidTex);
 
           if (castle && typeof castle.dispose === 'function') {

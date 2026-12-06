@@ -22,17 +22,23 @@ export interface OverworldThresholdState {
 }
 
 export interface SakuraSceneCallbacks {
+  onFirstFrame?: () => void;
   onProgress?: (progress: number) => void;
   onOverworldThresholds?: (state: OverworldThresholdState) => void;
   onApplyClick?: () => void;
   onModeChange?: (mode: SceneMode) => void;
   onCastleFrame?: (state: CastleFrameState) => void;
+  onVeilOpacity?: (opacity: number) => void;
+  initialExploreMode?: boolean;
+  initialInteractionLocked?: boolean;
 }
 
 export interface SakuraSceneController {
   applyTheme: (name: 'day' | 'night') => void;
   setPetals: (enabled: boolean) => void;
   setFormFocused: (focused: boolean) => void;
+  setExploreMode: (enabled: boolean) => void;
+  setInteractionLocked: (locked: boolean) => void;
   enterCastle: () => void;
   exitCastle: () => void;
   scrollToProgress: (targetU: number, durationMs?: number) => void;

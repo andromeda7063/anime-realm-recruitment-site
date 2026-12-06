@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import * as THREE from 'three';
 import {
   initSakuraScene,
@@ -9,22 +10,51 @@ import {
   type SceneMode,
 } from '@/lib/sakuraScene';
 import { CASTLE_JUMPS, CASTLE_STOPS, type CastleSectionId } from '@/lib/questionnaireData';
-import InfinityCastleForm from './InfinityCastleForm';
+import {
+  clearStoredAuthUser,
+  loadStoredAuthUser,
+  saveStoredAuthUser,
+  type AuthMode,
+  type AuthUser,
+} from '@/lib/auth';
+import AccessGate, { type AccessGateMode } from './AccessGate';
 
+const InfinityCastleForm = dynamic(() => import('./InfinityCastleForm'), { ssr: false });
+const InfinityCastleExploreHud = dynamic(() => import('./InfinityCastleExploreHud'), { ssr: false });
+
+const PHONE_NOTICE_SESSION_KEY = 'anime_realm_phone_notice_dismissed_v1';
 const LOGO_SRC: string | null = null;
 
 export default function SakuraStreetLander() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useRef<SakuraSceneController | null>(null);
   const cardContainerRef = useRef<HTMLDivElement | null>(null);
+  const veilRef = useRef<HTMLDivElement | null>(null);
+  const introCurtainRef = useRef<HTMLDivElement | null>(null);
+  const lastVeilOpacityRef = useRef<string>('');
+  const hasSyncedThemeRef = useRef(false);
+  const useHalftoneMaskRef = useRef(true);
 
+  const [sceneReady, setSceneReady] = useState(false);
+  const [introCurtainDone, setIntroCurtainDone] = useState(false);
   const [theme, setTheme] = useState<'day' | 'night'>('day');
   const [petalsOn] = useState(true);
   const [showScrollPrompt, setShowScrollPrompt] = useState(true);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [sceneMode, setSceneMode] = useState<SceneMode>('overworld');
+  const [castleFormMounted, setCastleFormMounted] = useState(false);
   const [logoLoaded, setLogoLoaded] = useState(false);
   const [logoError, setLogoError] = useState(false);
+
+  // Access Gate, Phone Recommendation & VIT Google Auth state
+  const [gateResolved, setGateResolved] = useState(false);
+  const [showPhoneNotice, setShowPhoneNotice] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('gated');
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [reauthModalOpen, setReauthModalOpen] = useState(false);
+  const authModeRef = useRef<AuthMode>('gated');
+  authModeRef.current = authMode;
 
   // Discrete Castle UI state (only updates when stop/section/jump transitions occur, never 60fps!)
   const [activeStopIndex, setActiveStopIndex] = useState(0);
@@ -55,6 +85,8 @@ export default function SakuraStreetLander() {
     pointerEvents: string;
     maskActive: boolean;
     maskRadius: string;
+    rawDissolve: number;
+    rawDepth: number;
   }>({
     hidden: false,
     opacity: '',
@@ -63,7 +95,54 @@ export default function SakuraStreetLander() {
     pointerEvents: '',
     maskActive: false,
     maskRadius: '',
+    rawDissolve: -1,
+    rawDepth: NaN,
   });
+
+  useEffect(() => {
+    const isPhone = window.innerWidth < 768;
+    let dismissed = false;
+    try {
+      dismissed = window.sessionStorage.getItem(PHONE_NOTICE_SESSION_KEY) === '1';
+    } catch {
+      // Ignore sessionStorage errors
+    }
+
+    const storedUser = loadStoredAuthUser();
+    if (storedUser) {
+      setAuthUser(storedUser);
+      setAuthMode('authenticated');
+    } else {
+      setAuthMode('gated');
+    }
+
+    if (isPhone && !dismissed) {
+      setShowPhoneNotice(true);
+    }
+
+    setGateResolved(true);
+  }, []);
+
+  // Auto-dismiss phone recommendation if user widens window / rotates to desktop width
+  useEffect(() => {
+    if (!showPhoneNotice) return;
+    const onResize = () => {
+      if (window.innerWidth >= 768) {
+        setShowPhoneNotice(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [showPhoneNotice]);
+
+  useEffect(() => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const cores = navigator.hardwareConcurrency ?? 4;
+    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+    if (reducedMotion || cores <= 2 || mem <= 2) {
+      useHalftoneMaskRef.current = false;
+    }
+  }, []);
 
   const handleCastleFrame = useCallback((state: CastleFrameState) => {
     // 1. Update discrete React state only on transitions
@@ -92,6 +171,7 @@ export default function SakuraStreetLander() {
     }
 
     // 2. Drive 60fps overworld-style depth pop-in & true 45-degree halftone alpha-mask dissolve directly on DOM
+    if (authModeRef.current === 'explore') return;
     const lastDom = lastDomStyleRef.current;
     const el = cardContainerRef.current;
     if (el) {
@@ -122,10 +202,22 @@ export default function SakuraStreetLander() {
       } else {
         const d = state.activeDissolve;
         const depth = state.activeDepthProgress; // -1 approaching, 0 focused, +1 exiting past camera
+        if (
+          !lastDom.hidden &&
+          Math.abs(lastDom.rawDissolve - d) < 0.0005 &&
+          Math.abs(lastDom.rawDepth - depth) < 0.0005
+        ) {
+          return;
+        }
+        lastDom.rawDissolve = d;
+        lastDom.rawDepth = depth;
+
+        const isPhone = window.innerWidth < 768;
         const scaleNum = depth < 0 ? 1 + depth * 0.22 : 1 + depth * 0.16;
         const tyNum = -depth * 24;
-        // Match Surface textHalftoneFrag fade curve: dots stay crisp while shrinking, then fade smoothly
-        const fadeT = Math.max(0, Math.min(1, (d - 0.32) / 0.68));
+        // Desktop matches Surface textHalftoneFrag fade curve; phone fades earlier/faster to show more of the 3D scene
+        const fadeStart = isPhone ? 0.06 : 0.32;
+        const fadeT = Math.max(0, Math.min(1, (d - fadeStart) / (1 - fadeStart)));
         const smoothFade = fadeT * fadeT * (3 - 2 * fadeT);
         const opacityNum = Math.max(0, Math.min(1, 1 - smoothFade));
 
@@ -133,7 +225,7 @@ export default function SakuraStreetLander() {
         const tyStr = tyNum.toFixed(1);
         const scaleStr = scaleNum.toFixed(4);
         const pointerEventsStr = d < 0.35 ? 'auto' : 'none';
-        const shouldMask = d > 0.008 && d < 0.995;
+        const shouldMask = useHalftoneMaskRef.current && d > 0.008 && d < 0.995;
 
         lastDom.hidden = false;
         if (lastDom.opacity !== opacityStr) {
@@ -154,7 +246,8 @@ export default function SakuraStreetLander() {
             lastDom.maskActive = true;
             el.classList.add('castle-halftone-mask-active');
           }
-          const radiusStr = `${Math.max(0, (1 - d) * 5.2).toFixed(2)}px`;
+          const steppedR = Math.round(Math.max(0, (1 - d) * 5.2) / 0.35) * 0.35;
+          const radiusStr = `${steppedR.toFixed(2)}px`;
           if (lastDom.maskRadius !== radiusStr) {
             lastDom.maskRadius = radiusStr;
             el.style.setProperty('--ht-r', radiusStr);
@@ -170,8 +263,63 @@ export default function SakuraStreetLander() {
   }, []);
 
   useEffect(() => {
+    if (!sceneReady || introCurtainDone) return;
+    const el = introCurtainRef.current;
+    if (!el) {
+      setIntroCurtainDone(true);
+      return;
+    }
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      setIntroCurtainDone(true);
+      return;
+    }
+
+    const useMask = useHalftoneMaskRef.current;
+    if (useMask) {
+      el.classList.add('castle-halftone-mask-active');
+      el.style.setProperty('--ht-r', '5.20px');
+    }
+
+    const durationMs = 760;
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const raw = Math.max(0, Math.min(1, (now - startTime) / durationMs));
+      const d = raw * raw * (3 - 2 * raw);
+
+      const fadeT = Math.max(0, Math.min(1, (d - 0.28) / 0.72));
+      const smoothFade = fadeT * fadeT * (3 - 2 * fadeT);
+      el.style.opacity = Math.max(0, 1 - smoothFade).toFixed(3);
+
+      if (useMask) {
+        const steppedR = Math.round(Math.max(0, (1 - d) * 5.2) / 0.35) * 0.35;
+        el.style.setProperty('--ht-r', `${steppedR.toFixed(2)}px`);
+      }
+
+      if (raw < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setIntroCurtainDone(true);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [sceneReady, introCurtainDone]);
+
+  useEffect(() => {
     if (!canvasRef.current) return;
     const ctrl = initSakuraScene(THREE, canvasRef.current, {
+      initialExploreMode: authModeRef.current === 'explore',
+      initialInteractionLocked: true,
+      onFirstFrame: () => {
+        setSceneReady(true);
+      },
       onOverworldThresholds: ({ showScrollPrompt: sp, showBackToTop: bt }) => {
         setShowScrollPrompt(sp);
         setShowBackToTop(bt);
@@ -181,6 +329,12 @@ export default function SakuraStreetLander() {
       },
       onModeChange: (mode) => {
         setSceneMode(mode);
+        if (mode === 'descending' || mode === 'castle') {
+          setCastleFormMounted(true);
+        }
+        if (mode === 'descending' || mode === 'ascending') {
+          lastVeilOpacityRef.current = '';
+        }
         if (mode === 'castle') {
           lastCastleStateRef.current = {
             stopIdx: 0,
@@ -197,6 +351,8 @@ export default function SakuraStreetLander() {
             pointerEvents: '',
             maskActive: false,
             maskRadius: '',
+            rawDissolve: -1,
+            rawDepth: NaN,
           };
           setActiveStopIndex(0);
           setCurrentSectionId('intro');
@@ -206,6 +362,15 @@ export default function SakuraStreetLander() {
         }
       },
       onCastleFrame: handleCastleFrame,
+      onVeilOpacity: (opacity: number) => {
+        const el = veilRef.current;
+        if (!el) return;
+        const next = opacity <= 0.001 ? '0' : opacity.toFixed(3);
+        if (lastVeilOpacityRef.current !== next) {
+          lastVeilOpacityRef.current = next;
+          el.style.opacity = next;
+        }
+      },
     });
     controllerRef.current = ctrl;
     return () => {
@@ -238,8 +403,16 @@ export default function SakuraStreetLander() {
     } else {
       document.body.setAttribute('data-theme', theme);
     }
-    controllerRef.current?.applyTheme(theme);
   }, [theme, sceneMode]);
+
+  // Sync 3D scene theme only when theme changes (skip redundant initial 'day' mount)
+  useEffect(() => {
+    if (!hasSyncedThemeRef.current) {
+      hasSyncedThemeRef.current = true;
+      if (theme === 'day') return;
+    }
+    controllerRef.current?.applyTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     controllerRef.current?.setPetals(petalsOn);
@@ -323,24 +496,34 @@ export default function SakuraStreetLander() {
 
       releaseMobileFormFocus();
 
+      const isPhone = window.innerWidth < 768;
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const currentU = window.scrollY / maxScroll;
       const prevIdx = lastCastleStateRef.current.stopIdx;
       const prevStop =
         prevIdx >= 0 && prevIdx < CASTLE_STOPS.length ? CASTLE_STOPS[prevIdx] : null;
       const isAdjacent = prevStop !== null && Math.abs(clampedIdx - prevIdx) === 1;
-      const minU = prevStop ? Math.min(prevStop.centerU, stop.centerU) : 0;
-      const maxU = prevStop ? Math.max(prevStop.centerU, stop.centerU) : 0;
-      const crossesJump =
-        prevStop !== null &&
-        CASTLE_JUMPS.some((j) => j.startU >= minU - 0.0001 && j.endU <= maxU + 0.0001);
+      const fromU = prevStop ? prevStop.centerU : currentU;
+      const minU = Math.min(fromU, stop.centerU);
+      const maxU = Math.max(fromU, stop.centerU);
+      const crossesJump = CASTLE_JUMPS.some(
+        (j) => j.startU >= minU - 0.0001 && j.endU <= maxU + 0.0001
+      );
 
-      let durationMs = 780;
+      let durationMs = isPhone ? 1500 : 780;
       if (isAdjacent && crossesJump) {
-        durationMs = 1650;
+        durationMs = isPhone ? 4300 : 3200;
       } else if (!isAdjacent) {
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        const currentU = window.scrollY / maxScroll;
         const distU = Math.abs(stop.centerU - currentU);
-        durationMs = Math.round(750 + Math.min(1, distU * 2.2) * 700);
+        if (crossesJump) {
+          durationMs = isPhone
+            ? Math.round(3200 + Math.min(1, distU * 2.0) * 1800)
+            : Math.round(2400 + Math.min(1, distU * 2.0) * 1400);
+        } else {
+          durationMs = isPhone
+            ? Math.round(1450 + Math.min(1, distU * 2.2) * 900)
+            : Math.round(850 + Math.min(1, distU * 2.2) * 700);
+        }
       }
 
       if (controllerRef.current) {
@@ -356,6 +539,107 @@ export default function SakuraStreetLander() {
     [releaseMobileFormFocus]
   );
 
+  const activeGateMode: AccessGateMode | null = !gateResolved
+    ? null
+    : showPhoneNotice
+      ? 'phone-notice'
+      : reauthModalOpen
+        ? 'reauth-modal'
+        : authMode === 'gated'
+          ? 'signin-gate'
+          : signInModalOpen
+            ? 'signin-modal'
+            : null;
+
+  const isInteractionBlocked = !gateResolved || activeGateMode !== null;
+
+  // Sync Explore Mode & Interaction Lock with the 3D scene controller
+  useEffect(() => {
+    controllerRef.current?.setExploreMode(authMode === 'explore');
+  }, [authMode, sceneReady]);
+
+  useEffect(() => {
+    controllerRef.current?.setInteractionLocked(isInteractionBlocked);
+    if (isInteractionBlocked) {
+      document.documentElement.style.overflow = 'hidden';
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+    };
+  }, [isInteractionBlocked]);
+
+  const handleDismissPhoneNotice = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(PHONE_NOTICE_SESSION_KEY, '1');
+    } catch {
+      // ignore
+    }
+    setShowPhoneNotice(false);
+  }, []);
+
+  const handleAuthenticated = useCallback((user: AuthUser) => {
+    saveStoredAuthUser(user);
+    setAuthUser(user);
+    setAuthMode('authenticated');
+    setSignInModalOpen(false);
+    setReauthModalOpen(false);
+    // Reset DOM style cache so if user signed in inside Infinity Castle, the form card animates in cleanly
+    lastDomStyleRef.current = {
+      hidden: false,
+      opacity: '',
+      scale: '',
+      ty: '',
+      pointerEvents: '',
+      maskActive: false,
+      maskRadius: '',
+      rawDissolve: -1,
+      rawDepth: NaN,
+    };
+    requestAnimationFrame(() => {
+      controllerRef.current?.syncScrollNow(true);
+    });
+  }, []);
+
+  const handleChooseExplore = useCallback(() => {
+    setAuthMode('explore');
+    setSignInModalOpen(false);
+    setReauthModalOpen(false);
+  }, []);
+
+  const handleOpenSignInModal = useCallback(() => {
+    setSignInModalOpen(true);
+  }, []);
+
+  const handleRequireReauth = useCallback(() => {
+    setReauthModalOpen(true);
+  }, []);
+
+  const handleCloseGateModal = useCallback(() => {
+    setSignInModalOpen(false);
+    setReauthModalOpen(false);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    clearStoredAuthUser();
+    try {
+      window.google?.accounts?.id?.disableAutoSelect();
+    } catch {
+      // ignore
+    }
+    setAuthUser(null);
+    setReauthModalOpen(false);
+    setSignInModalOpen(false);
+    setAuthMode('gated');
+    if (sceneMode === 'castle') {
+      controllerRef.current?.exitCastle();
+    }
+  }, [sceneMode]);
+
   const handleExitCastle = useCallback(() => {
     controllerRef.current?.exitCastle();
   }, []);
@@ -363,10 +647,22 @@ export default function SakuraStreetLander() {
   const isOverworld = sceneMode === 'overworld';
   const isCastle = sceneMode === 'castle';
   const isTransitioning = sceneMode === 'descending' || sceneMode === 'ascending';
+  const isExplore = authMode === 'explore';
+  const shortUserLabel = authUser
+    ? (authUser.name.split(/\s+/)[0] || authUser.email.split('@')[0]).toUpperCase()
+    : '';
 
   return (
     <>
       <canvas ref={canvasRef} id="sceneCanvas" className="z-0" />
+      {!introCurtainDone && (
+        <div
+          ref={introCurtainRef}
+          aria-hidden="true"
+          className="fixed inset-0 z-50 pointer-events-none bg-[var(--paper)]"
+          style={{ opacity: 1 }}
+        />
+      )}
       <div className="comic-frame" aria-hidden="true" />
 
       {/* TOP-LEFT CLUB LOGO BUTTON (Scrolls to top of current realm) */}
@@ -375,7 +671,9 @@ export default function SakuraStreetLander() {
         onClick={scrollToTop}
         aria-label={isCastle ? 'Back to Castle Entrance' : 'Back to top'}
         title={isCastle ? 'Back to Castle Entrance' : 'Back to top'}
-        className="fixed top-4 left-4 sm:top-5 sm:left-5 z-40 w-11 h-11 sm:w-12 sm:h-12 rounded-full manga-tag overflow-hidden flex items-center justify-center cursor-pointer hover:scale-105 active:translate-y-0.5"
+        className={`fixed top-4 left-4 sm:top-5 sm:left-5 z-40 w-11 h-11 sm:w-12 sm:h-12 rounded-full manga-tag overflow-hidden flex items-center justify-center cursor-pointer hover:scale-105 active:translate-y-0.5 transition-opacity duration-700 ${
+          sceneReady ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
       >
         {LOGO_SRC && !logoError && (
           <img
@@ -394,57 +692,93 @@ export default function SakuraStreetLander() {
         )}
       </button>
 
-      {/* OVERWORLD THEME TOGGLE (Shown in Overworld only — Castle is locked to Dark Infinity Castle theme) */}
+      {/* OVERWORLD TOP-RIGHT HUD: Auth / Explore Controls + Day/Night Theme Toggle */}
       {isOverworld && (
-        <button
-          type="button"
-          onClick={() => setTheme((t) => (t === 'day' ? 'night' : 'day'))}
-          aria-label={theme === 'day' ? 'Switch to night mode' : 'Switch to day mode'}
-          aria-pressed={theme === 'night'}
-          title={theme === 'day' ? 'Switch to Night mode' : 'Switch to Day mode'}
-          className="fixed top-4 right-4 sm:top-5 sm:right-5 z-40 h-11 sm:h-12 p-1 rounded-full manga-tag flex items-center gap-1 cursor-pointer select-none hover:scale-[1.03] active:translate-y-0.5"
+        <div
+          className={`fixed top-4 right-4 sm:top-5 sm:right-5 z-40 flex items-center gap-2 sm:gap-2.5 transition-opacity duration-700 ${
+            sceneReady && !isInteractionBlocked ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
         >
-          <span
-            aria-hidden="true"
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors duration-200 ${
-              theme === 'day'
-                ? 'bg-[var(--pink)] text-[#27292e]'
-                : 'opacity-50'
-            }`}
+          {isExplore && (
+            <button
+              type="button"
+              onClick={handleOpenSignInModal}
+              className="h-11 sm:h-12 px-3 sm:px-4 rounded-full bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#2c221d] shadow-[4px_4px_0px_#2c221d] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase flex items-center gap-2 cursor-pointer active:translate-y-0.5 transition-colors"
+            >
+              <span className="hidden sm:inline opacity-80">EXPLORE ·</span>
+              <span>SIGN IN TO APPLY</span>
+            </button>
+          )}
+
+          {authMode === 'authenticated' && authUser && (
+            <div className="h-11 sm:h-12 pl-3 pr-1.5 rounded-full manga-tag flex items-center gap-2">
+              <span
+                title={authUser.email}
+                className="font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.12em] uppercase max-w-[110px] sm:max-w-[140px] truncate"
+              >
+                {shortUserLabel}
+              </span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={`Sign out (${authUser.email})`}
+                className="h-8 px-2.5 rounded-full bg-[var(--ink)] text-[var(--paper)] hover:bg-[#c93828] hover:text-[#fff8eb] font-mono-tech text-[9.5px] font-bold tracking-[0.12em] uppercase transition-colors cursor-pointer"
+              >
+                SIGN OUT
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === 'day' ? 'night' : 'day'))}
+            aria-label={theme === 'day' ? 'Switch to night mode' : 'Switch to day mode'}
+            aria-pressed={theme === 'night'}
+            title={theme === 'day' ? 'Switch to Night mode' : 'Switch to Day mode'}
+            className="h-11 sm:h-12 p-1 rounded-full manga-tag flex items-center gap-1 cursor-pointer select-none hover:scale-[1.03] active:translate-y-0.5"
           >
-            <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4.2" fill={theme === 'day' ? 'currentColor' : 'none'} />
-              <line x1="12" y1="2.2" x2="12" y2="4.6" />
-              <line x1="12" y1="19.4" x2="12" y2="21.8" />
-              <line x1="2.2" y1="12" x2="4.6" y2="12" />
-              <line x1="19.4" y1="12" x2="21.8" y2="12" />
-              <line x1="5.07" y1="5.07" x2="6.77" y2="6.77" />
-              <line x1="17.23" y1="17.23" x2="18.93" y2="18.93" />
-              <line x1="18.93" y1="5.07" x2="17.23" y2="6.77" />
-              <line x1="6.77" y1="17.23" x2="5.07" y2="18.93" />
-            </svg>
-          </span>
-          <span
-            aria-hidden="true"
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors duration-200 ${
-              theme === 'night'
-                ? 'bg-[var(--pink)] text-[#27292e]'
-                : 'opacity-50'
-            }`}
-          >
-            <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" fill={theme === 'night' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />
-            </svg>
-          </span>
-        </button>
+            <span
+              aria-hidden="true"
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors duration-200 ${
+                theme === 'day'
+                  ? 'bg-[var(--pink)] text-[#27292e]'
+                  : 'opacity-50'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="4.2" fill={theme === 'day' ? 'currentColor' : 'none'} />
+                <line x1="12" y1="2.2" x2="12" y2="4.6" />
+                <line x1="12" y1="19.4" x2="12" y2="21.8" />
+                <line x1="2.2" y1="12" x2="4.6" y2="12" />
+                <line x1="19.4" y1="12" x2="21.8" y2="12" />
+                <line x1="5.07" y1="5.07" x2="6.77" y2="6.77" />
+                <line x1="17.23" y1="17.23" x2="18.93" y2="18.93" />
+                <line x1="18.93" y1="5.07" x2="17.23" y2="6.77" />
+                <line x1="6.77" y1="17.23" x2="5.07" y2="18.93" />
+              </svg>
+            </span>
+            <span
+              aria-hidden="true"
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors duration-200 ${
+                theme === 'night'
+                  ? 'bg-[var(--pink)] text-[#27292e]'
+                  : 'opacity-50'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-[18px] sm:h-[18px]" fill={theme === 'night' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />
+              </svg>
+            </span>
+          </button>
+        </div>
       )}
 
       {/* OVERWORLD SCROLL PROMPTS */}
       {isOverworld && (
         <>
           <div
-            className="scroll-prompt-anim fixed bottom-6 left-1/2 z-30 pointer-events-none transition-opacity duration-300"
-            style={{ opacity: showScrollPrompt ? 1 : 0 }}
+            className={`${showScrollPrompt && sceneReady ? 'scroll-prompt-anim' : '-translate-x-1/2'} fixed bottom-6 left-1/2 z-30 pointer-events-none transition-opacity duration-700`}
+            style={{ opacity: showScrollPrompt && sceneReady ? 1 : 0 }}
           >
             <div className="manga-tag px-4 py-1.5 rounded-full flex items-center gap-2">
               <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
@@ -467,10 +801,11 @@ export default function SakuraStreetLander() {
       {/* BIWA TRANSITION RADIAL VEIL (smoothly masks the exact street-to-shaft handoff!) */}
       {isTransitioning && (
         <div
+          ref={veilRef}
           aria-hidden="true"
           className="fixed inset-0 z-30 pointer-events-none"
           style={{
-            opacity: 'var(--biwa-veil, 0)' as unknown as number,
+            opacity: 0,
             background:
               'radial-gradient(circle at 50% 52%, rgba(255, 178, 78, 0.34) 0%, rgba(128, 34, 22, 0.72) 48%, rgba(16, 6, 8, 0.96) 88%)',
           }}
@@ -495,18 +830,46 @@ export default function SakuraStreetLander() {
         </div>
       </div>
 
-      {/* INFINITY CASTLE SCROLL-DRIVEN QUESTIONNAIRE */}
-      <InfinityCastleForm
-        visible={isCastle}
-        activeStopIndex={activeStopIndex}
-        currentSectionId={currentSectionId}
-        isInSectionJump={isInSectionJump}
-        jumpToSection={jumpToSection}
-        castleProgress={castleScrollStarted ? 0.05 : 0}
-        cardContainerRef={cardContainerRef}
-        onJumpToStop={handleJumpToStop}
-        onExitCastle={handleExitCastle}
-      />
+      {/* INFINITY CASTLE: QUESTIONNAIRE (AUTHENTICATED) OR 3D TOUR HUD (EXPLORE MODE) */}
+      {castleFormMounted && authMode === 'authenticated' && authUser && (
+        <InfinityCastleForm
+          visible={isCastle}
+          authUser={authUser}
+          activeStopIndex={activeStopIndex}
+          currentSectionId={currentSectionId}
+          isInSectionJump={isInSectionJump}
+          jumpToSection={jumpToSection}
+          castleProgress={castleScrollStarted ? 0.05 : 0}
+          cardContainerRef={cardContainerRef}
+          onJumpToStop={handleJumpToStop}
+          onExitCastle={handleExitCastle}
+          onRequireReauth={handleRequireReauth}
+        />
+      )}
+
+      {castleFormMounted && isExplore && (
+        <InfinityCastleExploreHud
+          visible={isCastle}
+          currentSectionId={currentSectionId}
+          isInSectionJump={isInSectionJump}
+          jumpToSection={jumpToSection}
+          castleProgress={castleScrollStarted ? 0.05 : 0}
+          onJumpToStop={handleJumpToStop}
+          onExitCastle={handleExitCastle}
+          onOpenSignIn={handleOpenSignInModal}
+        />
+      )}
+
+      {/* INITIAL ACCESS GATE / PHONE ADVISORY / SIGN-IN MODAL */}
+      {activeGateMode && (
+        <AccessGate
+          mode={activeGateMode}
+          onDismissPhoneNotice={handleDismissPhoneNotice}
+          onAuthenticated={handleAuthenticated}
+          onChooseExplore={handleChooseExplore}
+          onCloseModal={handleCloseGateModal}
+        />
+      )}
 
       <div id="scrollTrack" className={isCastle ? 'castle-track' : ''} aria-hidden="true" />
     </>

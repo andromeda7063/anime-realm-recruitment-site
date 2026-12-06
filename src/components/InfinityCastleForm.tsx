@@ -1,6 +1,17 @@
 'use client';
 
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import {
   CASTLE_SECTIONS,
   CASTLE_STOPS,
@@ -14,11 +25,45 @@ import {
   type CastleStop,
   type FormAnswers,
 } from '@/lib/questionnaireData';
+import {
+  extractVitProfileDefaults,
+  isTokenFresh,
+  type AuthUser,
+} from '@/lib/auth';
+import {
+  mergePasteMetrics,
+  recordTextInsertion,
+  summarizePasteMetrics,
+  type PasteMetricsMap,
+} from '@/lib/pasteTracker';
+import {
+  getAppsScriptEndpoint,
+  loadCloudProgress,
+  saveCloudDraft,
+  submitApplicationToCloud,
+  type SyncPayloadData,
+} from '@/lib/appsScriptClient';
 
-const STORAGE_KEY = 'anime_realm_tech_recruitment_v1';
+const STORAGE_KEY_PREFIX = 'anime_realm_tech_recruitment_v2:';
+const LEGACY_STORAGE_KEY = 'anime_realm_tech_recruitment_v1';
+const INITIAL_CARD_CONTAINER_STYLE = {
+  opacity: 0,
+  pointerEvents: 'none' as const,
+};
+
+type CloudSyncStatus = 'idle' | 'loading' | 'syncing' | 'saved' | 'local' | 'reauth' | 'error';
+
+interface PersistedLocalDraft {
+  answers: FormAnswers;
+  otherDomainText: string;
+  pasteMetrics: PasteMetricsMap;
+  updatedAt: string | null;
+  submittedAt: string | null;
+}
 
 interface InfinityCastleFormProps {
   visible: boolean;
+  authUser: AuthUser;
   activeStopIndex: number;
   currentSectionId: CastleSectionId;
   isInSectionJump: boolean;
@@ -27,6 +72,7 @@ interface InfinityCastleFormProps {
   cardContainerRef: RefObject<HTMLDivElement | null>;
   onJumpToStop: (stopIndex: number) => void;
   onExitCastle: () => void;
+  onRequireReauth: () => void;
 }
 
 const SPINE_SECTIONS: CastleSectionId[] = ['intro', 'A', 'B', 'C', 'D', 'submit'];
@@ -49,8 +95,116 @@ const STOPS_BY_SECTION: Record<CastleSectionId, CastleStop[]> = SPINE_SECTIONS.r
   {} as Record<CastleSectionId, CastleStop[]>
 );
 
+const QUESTIONS_BY_SECTION: Record<CastleSectionId, CastleStop[]> = SPINE_SECTIONS.reduce(
+  (acc, sec) => {
+    acc[sec] = STOPS_BY_SECTION[sec].filter((s) => s.kind === 'question');
+    return acc;
+  },
+  {} as Record<CastleSectionId, CastleStop[]>
+);
+
+interface CastleSpineNavProps {
+  currentSectionId: CastleSectionId;
+  activeStopIndex: number;
+  answeredCount: number;
+  answeredSignature: string;
+  onJumpToStop: (stopIndex: number) => void;
+}
+
+const CastleSpineNav = memo(function CastleSpineNav({
+  currentSectionId,
+  activeStopIndex,
+  answeredCount,
+  answeredSignature,
+  onJumpToStop,
+}: CastleSpineNavProps) {
+  return (
+    <nav
+      aria-label="Infinity Castle Wings"
+      className="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-1.5 select-none"
+    >
+      <div className="bg-[#120709]/95 border-[2.5px] border-[#fbf1dc] shadow-[5px_5px_0px_#060204] p-2 flex flex-col gap-1.5">
+        {SPINE_SECTIONS.map((secId) => {
+          const meta = CASTLE_SECTIONS[secId];
+          const isActive = currentSectionId === secId;
+          const secQuestions = QUESTIONS_BY_SECTION[secId];
+          const secAnswered = secQuestions.filter((s) => answeredSignature[s.index] === '1').length;
+          const allSecDone = secQuestions.length > 0 && secAnswered === secQuestions.length;
+
+          return (
+            <div key={secId} className="flex flex-col items-end">
+              <button
+                type="button"
+                onClick={() => onJumpToStop(FIRST_STOP_BY_SECTION[secId])}
+                aria-current={isActive ? 'step' : undefined}
+                title={`Fly to ${meta.title}`}
+                className={`group flex items-center gap-2 px-2 py-1 border-2 transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-[#fbf1dc] text-[#211613] border-[#211613] shadow-[2px_2px_0px_#d94832]'
+                    : 'bg-transparent text-[#faeed8]/75 border-transparent hover:border-[#faeed8]/40 hover:text-[#fff6e6]'
+                }`}
+              >
+                <span className="font-mono-tech text-[9.5px] font-bold tracking-[0.14em] uppercase">
+                  {meta.shortTitle}
+                </span>
+                <span
+                  className={`w-6 h-6 flex items-center justify-center font-serif font-bold text-xs border transition-transform ${
+                    isActive
+                      ? 'text-[#fff6e6] border-[#211613] scale-105'
+                      : allSecDone
+                        ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
+                        : 'bg-[#221114] text-[#faeed8] border-[#faeed8]/35 group-hover:border-[#f4b459]'
+                  }`}
+                  style={isActive ? { backgroundColor: meta.accentHex } : undefined}
+                >
+                  {meta.kanji}
+                </span>
+              </button>
+
+              {/* Expandable clickable question ticks inside the active wing */}
+              {isActive && secQuestions.length > 0 && (
+                <div className="flex items-center justify-end flex-wrap gap-1 pt-1.5 pb-1 pr-1 max-w-[116px]">
+                  {secQuestions.map((qs) => {
+                    const isCurQ = activeStopIndex === qs.index;
+                    const isDone = answeredSignature[qs.index] === '1';
+                    return (
+                      <button
+                        key={qs.id}
+                        type="button"
+                        onClick={() => onJumpToStop(qs.index)}
+                        title={`Q${qs.questionNumber}: ${qs.prompt}`}
+                        aria-label={`Jump to Question ${qs.questionNumber}`}
+                        className={`w-3.5 h-3.5 border transition-all cursor-pointer flex items-center justify-center font-mono-tech text-[7px] font-bold ${
+                          isCurQ
+                            ? 'bg-[#f4b459] text-[#14080a] border-[#fff6e6] scale-125'
+                            : isDone
+                              ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
+                              : 'bg-[#1a0c0e] text-[#faeed8]/50 border-[#faeed8]/35 hover:border-[#f4b459]'
+                        }`}
+                      >
+                        {isCurQ ? '•' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="mt-1 pt-1.5 border-t border-[#faeed8]/20 px-1.5 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-[#faeed8]/75">
+          <span>DOSSIER</span>
+          <strong className="text-[#f4b459]">
+            {answeredCount}/{TOTAL_QUESTIONS}
+          </strong>
+        </div>
+      </div>
+    </nav>
+  );
+});
+
 /** Compact bespoke schematic badge for Section C's 3 Practical Problem-Solving Case Studies (Doma's Lotus Temple) */
-function TrialSchematicStrip({ variant }: { variant: CastleStop['cardVariant'] }) {
+const TrialSchematicStrip = memo(function TrialSchematicStrip({ variant }: { variant: CastleStop['cardVariant'] }) {
   if (variant === 'case-editorial') {
     return (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
@@ -85,10 +239,10 @@ function TrialSchematicStrip({ variant }: { variant: CastleStop['cardVariant'] }
     );
   }
   return null;
-}
+});
 
 /** Architectural compass & pencil-crosshair corner watermark for Wing II Sketch Map cards */
-function SketchCrosshairSVG() {
+const SketchCrosshairSVG = memo(function SketchCrosshairSVG() {
   return (
     <svg
       aria-hidden="true"
@@ -103,10 +257,10 @@ function SketchCrosshairSVG() {
       <path d="M68 8 V96 M24 52 H112 M44 28 L92 76 M92 28 L44 76" />
     </svg>
   );
-}
+});
 
 /** 12-Point Snowflake Compass Needle (破壊殺・羅針) crest for Akaza's Final Arena */
-function AkazaCompassSVG() {
+const AkazaCompassSVG = memo(function AkazaCompassSVG() {
   return (
     <svg
       aria-hidden="true"
@@ -130,10 +284,10 @@ function AkazaCompassSVG() {
       ))}
     </svg>
   );
-}
+});
 
 /** Subtle SVG Seigaiha (wave) ribbon for Wing IV Gold-Leaf Byobu cards */
-function SeigaihaBandSVG() {
+const SeigaihaBandSVG = memo(function SeigaihaBandSVG() {
   return (
     <svg
       aria-hidden="true"
@@ -153,10 +307,11 @@ function SeigaihaBandSVG() {
       <rect width="400" height="28" fill="url(#seigaiha-pat)" />
     </svg>
   );
-}
+});
 
 function InfinityCastleForm({
   visible,
+  authUser,
   activeStopIndex,
   currentSectionId,
   isInSectionJump,
@@ -165,77 +320,325 @@ function InfinityCastleForm({
   cardContainerRef,
   onJumpToStop,
   onExitCastle,
+  onRequireReauth,
 }: InfinityCastleFormProps) {
   const [answers, setAnswers] = useState<FormAnswers>({});
   const [otherDomainText, setOtherDomainText] = useState('');
+  const [pasteMetrics, setPasteMetrics] = useState<PasteMetricsMap>({});
   const [submitting, setSubmitting] = useState(false);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [showMissingAlert, setShowMissingAlert] = useState(false);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+
+  const storageKey = `${STORAGE_KEY_PREFIX}${authUser.email.toLowerCase()}`;
+  const hasCloudEndpoint = Boolean(getAppsScriptEndpoint());
 
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const hydratedRef = useRef(false);
   const userDirtyRef = useRef(false);
-  const hasPendingSaveRef = useRef(false);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestDraftRef = useRef({ answers, otherDomainText });
-  latestDraftRef.current = { answers, otherDomainText };
+  const hasPendingLocalSaveRef = useRef(false);
+  const hasPendingCloudSyncRef = useRef(false);
+  const localSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastUpdatedAtRef = useRef<string | null>(null);
+  const lastHandledPasteRef = useRef<{ questionId: string; ts: number }>({ questionId: '', ts: 0 });
+  const authUserRef = useRef<AuthUser>(authUser);
+  authUserRef.current = authUser;
 
-  const flushDraftNow = () => {
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    if (!hydratedRef.current || !hasPendingSaveRef.current) return;
-    hasPendingSaveRef.current = false;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDraftRef.current));
-    } catch {
-      // Ignore storage errors
-    }
+  const latestDraftRef = useRef<PersistedLocalDraft>({
+    answers,
+    otherDomainText,
+    pasteMetrics,
+    updatedAt: lastUpdatedAtRef.current,
+    submittedAt,
+  });
+  latestDraftRef.current = {
+    answers,
+    otherDomainText,
+    pasteMetrics,
+    updatedAt: lastUpdatedAtRef.current,
+    submittedAt,
   };
 
+  const applyVitDefaultsIfEmpty = useCallback((base: FormAnswers, user: AuthUser): FormAnswers => {
+    const defaults = extractVitProfileDefaults(user.name);
+    const next = { ...base };
+    if (!next.email || (typeof next.email === 'string' && !next.email.trim())) {
+      next.email = user.email;
+    }
+    if ((!next.fullName || (typeof next.fullName === 'string' && !next.fullName.trim())) && defaults.fullName) {
+      next.fullName = defaults.fullName;
+    }
+    if ((!next.regNumber || (typeof next.regNumber === 'string' && !next.regNumber.trim())) && defaults.regNumber) {
+      next.regNumber = defaults.regNumber;
+    }
+    return next;
+  }, []);
+
+  const buildSyncPayload = useCallback(
+    (snapshot: PersistedLocalDraft): SyncPayloadData => {
+      const updatedAt = snapshot.updatedAt || new Date().toISOString();
+      return {
+        answers: snapshot.answers,
+        otherDomainText: snapshot.otherDomainText,
+        answeredCount: getAnsweredQuestionCount(snapshot.answers),
+        pasteMetrics: snapshot.pasteMetrics,
+        pasteSummary: summarizePasteMetrics(snapshot.pasteMetrics, snapshot.answers),
+        updatedAt,
+      };
+    },
+    []
+  );
+
+  const flushLocalDraftNow = useCallback(
+    (keyOverride?: string) => {
+      if (localSaveTimerRef.current !== null) {
+        clearTimeout(localSaveTimerRef.current);
+        localSaveTimerRef.current = null;
+      }
+      if (!hydratedRef.current || !hasPendingLocalSaveRef.current) return;
+      hasPendingLocalSaveRef.current = false;
+      try {
+        window.localStorage.setItem(keyOverride || storageKey, JSON.stringify(latestDraftRef.current));
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [storageKey]
+  );
+
+  const flushCloudDraftNow = useCallback(
+    async (options?: { keepalive?: boolean }) => {
+      if (cloudSyncTimerRef.current !== null) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      if (!hasCloudEndpoint || !hydratedRef.current || !hasPendingCloudSyncRef.current) return;
+
+      const curUser = authUserRef.current;
+      if (!isTokenFresh(curUser, 15)) {
+        setSyncStatus('reauth');
+        return;
+      }
+
+      hasPendingCloudSyncRef.current = false;
+      if (!options?.keepalive) {
+        setSyncStatus('syncing');
+      }
+
+      const res = await saveCloudDraft(
+        curUser.idToken,
+        buildSyncPayload(latestDraftRef.current),
+        options
+      );
+
+      if (options?.keepalive) return;
+
+      if (res.ok) {
+        lastUpdatedAtRef.current = res.data.updatedAt;
+        setSyncStatus('saved');
+      } else if (res.error.code === 'AUTH_EXPIRED') {
+        hasPendingCloudSyncRef.current = true;
+        setSyncStatus('reauth');
+        onRequireReauth();
+      } else if (res.error.code === 'UNCONFIGURED') {
+        setSyncStatus('local');
+      } else {
+        hasPendingCloudSyncRef.current = true;
+        setSyncStatus('error');
+      }
+    },
+    [buildSyncPayload, hasCloudEndpoint, onRequireReauth]
+  );
+
+  // Hydrate per-account localStorage draft + pull cloud draft from Google Sheets on user sign-in
   useEffect(() => {
+    let cancelled = false;
+    hydratedRef.current = false;
+    userDirtyRef.current = false;
+    hasPendingLocalSaveRef.current = false;
+    hasPendingCloudSyncRef.current = false;
+
+    let localDraft: PersistedLocalDraft = {
+      answers: {},
+      otherDomainText: '',
+      pasteMetrics: {},
+      updatedAt: null,
+      submittedAt: null,
+    };
+
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw =
+        window.localStorage.getItem(storageKey) ||
+        window.localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           if (parsed.answers && typeof parsed.answers === 'object') {
-            setAnswers(parsed.answers);
+            localDraft.answers = parsed.answers;
           }
           if (typeof parsed.otherDomainText === 'string') {
-            setOtherDomainText(parsed.otherDomainText);
+            localDraft.otherDomainText = parsed.otherDomainText;
+          }
+          if (parsed.pasteMetrics && typeof parsed.pasteMetrics === 'object') {
+            localDraft.pasteMetrics = parsed.pasteMetrics;
+          }
+          if (typeof parsed.updatedAt === 'string') {
+            localDraft.updatedAt = parsed.updatedAt;
+          }
+          if (typeof parsed.submittedAt === 'string') {
+            localDraft.submittedAt = parsed.submittedAt;
           }
         }
       }
     } catch {
       // Ignore storage errors
-    } finally {
-      hydratedRef.current = true;
     }
-  }, []);
 
+    const hydratedAnswers = applyVitDefaultsIfEmpty(localDraft.answers, authUserRef.current);
+    localDraft = { ...localDraft, answers: hydratedAnswers };
+    lastUpdatedAtRef.current = localDraft.updatedAt;
+
+    setAnswers(localDraft.answers);
+    setOtherDomainText(localDraft.otherDomainText);
+    setPasteMetrics(localDraft.pasteMetrics);
+    setSubmittedAt(localDraft.submittedAt);
+    hydratedRef.current = true;
+
+    if (!hasCloudEndpoint) {
+      setSyncStatus('local');
+      return;
+    }
+
+    setSyncStatus('loading');
+    loadCloudProgress(authUserRef.current.idToken).then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        if (res.error.code === 'AUTH_EXPIRED') {
+          setSyncStatus('reauth');
+          onRequireReauth();
+        } else if (res.error.code === 'UNCONFIGURED') {
+          setSyncStatus('local');
+        } else {
+          setSyncStatus('local');
+        }
+        return;
+      }
+
+      const cloud = res.data;
+      if (!cloud.found) {
+        setSyncStatus('saved');
+        return;
+      }
+
+      const mergedPaste = mergePasteMetrics(
+        latestDraftRef.current.pasteMetrics,
+        cloud.pasteMetrics
+      );
+      const localTs = latestDraftRef.current.updatedAt || '';
+      const cloudTs = cloud.updatedAt || '';
+      const preferCloud = !localTs || (cloudTs && cloudTs >= localTs);
+
+      if (preferCloud) {
+        const reconciledAnswers = applyVitDefaultsIfEmpty(cloud.answers, authUserRef.current);
+        lastUpdatedAtRef.current = cloud.updatedAt;
+        setAnswers(reconciledAnswers);
+        setOtherDomainText(cloud.otherDomainText);
+        setPasteMetrics(mergedPaste);
+        if (cloud.submittedAt) {
+          setSubmittedAt(cloud.submittedAt);
+        }
+        try {
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              answers: reconciledAnswers,
+              otherDomainText: cloud.otherDomainText,
+              pasteMetrics: mergedPaste,
+              updatedAt: cloud.updatedAt,
+              submittedAt: cloud.submittedAt,
+            } satisfies PersistedLocalDraft)
+          );
+        } catch {
+          // ignore
+        }
+        setSyncStatus('saved');
+      } else {
+        // Local edits are newer than cloud: preserve paste metrics from both and push local to cloud
+        setPasteMetrics(mergedPaste);
+        if (cloud.submittedAt && !latestDraftRef.current.submittedAt) {
+          setSubmittedAt(cloud.submittedAt);
+        }
+        hasPendingCloudSyncRef.current = true;
+        void flushCloudDraftNow();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyVitDefaultsIfEmpty,
+    authUser.email,
+    flushCloudDraftNow,
+    hasCloudEndpoint,
+    onRequireReauth,
+    storageKey,
+  ]);
+
+  // If the user re-authenticates with a fresh token while a sync was pending, retry automatically
+  useEffect(() => {
+    if (syncStatus === 'reauth' && isTokenFresh(authUser, 15)) {
+      if (hasPendingCloudSyncRef.current) {
+        void flushCloudDraftNow();
+      } else {
+        setSyncStatus('saved');
+      }
+    }
+  }, [authUser, flushCloudDraftNow, syncStatus]);
+
+  // Debounced localStorage + cloud auto-save whenever answers, otherDomainText, or pasteMetrics change
   useEffect(() => {
     if (!hydratedRef.current || !userDirtyRef.current) return;
-    hasPendingSaveRef.current = true;
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
+    lastUpdatedAtRef.current = new Date().toISOString();
+    latestDraftRef.current.updatedAt = lastUpdatedAtRef.current;
+
+    hasPendingLocalSaveRef.current = true;
+    if (localSaveTimerRef.current !== null) {
+      clearTimeout(localSaveTimerRef.current);
     }
-    saveTimerRef.current = setTimeout(() => {
-      flushDraftNow();
+    localSaveTimerRef.current = setTimeout(() => {
+      flushLocalDraftNow();
     }, 400);
-  }, [answers, otherDomainText]);
+
+    if (hasCloudEndpoint) {
+      hasPendingCloudSyncRef.current = true;
+      if (cloudSyncTimerRef.current !== null) {
+        clearTimeout(cloudSyncTimerRef.current);
+      }
+      cloudSyncTimerRef.current = setTimeout(() => {
+        void flushCloudDraftNow();
+      }, 2400);
+    }
+  }, [answers, otherDomainText, pasteMetrics, flushCloudDraftNow, flushLocalDraftNow, hasCloudEndpoint]);
 
   useEffect(() => {
-    const handlePageHide = () => flushDraftNow();
+    const handlePageHide = () => {
+      flushLocalDraftNow();
+      void flushCloudDraftNow({ keepalive: true });
+    };
     window.addEventListener('pagehide', handlePageHide);
     return () => {
       window.removeEventListener('pagehide', handlePageHide);
-      flushDraftNow();
+      flushLocalDraftNow();
+      if (cloudSyncTimerRef.current !== null) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
     };
-  }, []);
+  }, [flushCloudDraftNow, flushLocalDraftNow]);
 
   useEffect(() => {
     if (panelScrollRef.current) {
@@ -250,6 +653,10 @@ function InfinityCastleForm({
 
   const missingRequired = useMemo(() => getMissingRequiredStops(answers), [answers]);
   const answeredCount = useMemo(() => getAnsweredQuestionCount(answers), [answers]);
+  const answeredSignature = useMemo(
+    () => CASTLE_STOPS.map((s) => (isQuestionAnswered(s, answers) ? '1' : '0')).join(''),
+    [answers]
+  );
   const requiredTotal = useMemo(
     () => CASTLE_STOPS.filter((s) => s.kind === 'question' && s.required).length,
     []
@@ -281,6 +688,63 @@ function InfinityCastleForm({
     if (showMissingAlert) setShowMissingAlert(false);
   };
 
+  // Silent copy-paste / drag-drop telemetry for subjective textareas (Q10–Q19, Q21)
+  const recordSilentInsertion = useCallback(
+    (questionId: string, insertedText: string, source: 'paste' | 'drop') => {
+      const trimmed = insertedText.trim();
+      if (!trimmed) return;
+      userDirtyRef.current = true;
+      lastHandledPasteRef.current = { questionId, ts: performance.now() };
+      setPasteMetrics((prev) => recordTextInsertion(prev, questionId, trimmed, source));
+    },
+    []
+  );
+
+  const handleSubjectivePaste = useCallback(
+    (questionId: string, e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const pasted = e.clipboardData?.getData('text/plain') || '';
+      if (pasted) {
+        recordSilentInsertion(questionId, pasted, 'paste');
+      }
+    },
+    [recordSilentInsertion]
+  );
+
+  const handleSubjectiveDrop = useCallback(
+    (questionId: string, e: DragEvent<HTMLTextAreaElement>) => {
+      const dropped = e.dataTransfer?.getData('text/plain') || '';
+      if (dropped) {
+        recordSilentInsertion(questionId, dropped, 'drop');
+      }
+    },
+    [recordSilentInsertion]
+  );
+
+  const handleSubjectiveBeforeInput = useCallback(
+    (questionId: string, e: FormEvent<HTMLTextAreaElement>) => {
+      const nativeEvt = e.nativeEvent as InputEvent | undefined;
+      if (!nativeEvt) return;
+      const inputType = nativeEvt.inputType;
+      if (inputType !== 'insertFromPaste' && inputType !== 'insertFromDrop') return;
+      // Avoid double-counting when onPaste / onDrop already handled this exact event
+      const last = lastHandledPasteRef.current;
+      if (last.questionId === questionId && performance.now() - last.ts < 120) return;
+
+      const text =
+        nativeEvt.data ||
+        nativeEvt.dataTransfer?.getData('text/plain') ||
+        '';
+      if (text) {
+        recordSilentInsertion(
+          questionId,
+          text,
+          inputType === 'insertFromDrop' ? 'drop' : 'paste'
+        );
+      }
+    },
+    [recordSilentInsertion]
+  );
+
   const toggleDomain = (option: string) => {
     userDirtyRef.current = true;
     setAnswers((prev) => {
@@ -293,9 +757,10 @@ function InfinityCastleForm({
     if (showMissingAlert) setShowMissingAlert(false);
   };
 
-  const buildPayload = () => ({
-    submittedAt: new Date().toISOString(),
-    club: 'Anime Realm — Technical Team Recruitment',
+  const buildReceiptPayload = () => ({
+    submittedAt: submittedAt || new Date().toISOString(),
+    googleAccount: authUser.email,
+    club: 'Anime Realm - Technical Team Recruitment',
     answers: {
       ...answers,
       otherDomainDetail:
@@ -312,24 +777,76 @@ function InfinityCastleForm({
       return;
     }
 
+    if (hasCloudEndpoint && !isTokenFresh(authUser, 15)) {
+      setSyncStatus('reauth');
+      setSubmitError('Your Google sign-in session expired. Please re-verify to submit your saved answers.');
+      onRequireReauth();
+      return;
+    }
+
     setSubmitting(true);
-    const payload = buildPayload();
-    const endpoint = process.env.NEXT_PUBLIC_APPLICATION_ENDPOINT;
+    const nowIso = new Date().toISOString();
+    lastUpdatedAtRef.current = nowIso;
 
     try {
-      if (endpoint) {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+      if (hasCloudEndpoint) {
+        const res = await submitApplicationToCloud(
+          authUser.idToken,
+          buildSyncPayload({
+            answers,
+            otherDomainText,
+            pasteMetrics,
+            updatedAt: nowIso,
+            submittedAt,
+          })
+        );
+
         if (!res.ok) {
-          throw new Error(`Submission failed (${res.status})`);
+          if (res.error.code === 'AUTH_EXPIRED') {
+            setSyncStatus('reauth');
+            setSubmitError(res.error.message);
+            onRequireReauth();
+            return;
+          }
+          throw new Error(res.error.message);
+        }
+
+        hasPendingCloudSyncRef.current = false;
+        setSyncStatus('saved');
+        setSubmittedAt(res.data.submittedAt);
+        lastUpdatedAtRef.current = res.data.updatedAt;
+        try {
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              answers,
+              otherDomainText,
+              pasteMetrics,
+              updatedAt: res.data.updatedAt,
+              submittedAt: res.data.submittedAt,
+            } satisfies PersistedLocalDraft)
+          );
+        } catch {
+          // ignore
         }
       } else {
         await new Promise((r) => setTimeout(r, 420));
+        setSubmittedAt(nowIso);
+        try {
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              answers,
+              otherDomainText,
+              pasteMetrics,
+              updatedAt: nowIso,
+              submittedAt: nowIso,
+            } satisfies PersistedLocalDraft)
+          );
+        } catch {
+          // ignore
+        }
       }
-      setSubmittedAt(payload.submittedAt);
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Something went wrong while submitting.'
@@ -341,7 +858,7 @@ function InfinityCastleForm({
 
   const handleCopySummary = async () => {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(buildPayload(), null, 2));
+      await navigator.clipboard.writeText(JSON.stringify(buildReceiptPayload(), null, 2));
       setCopiedReceipt(true);
       setTimeout(() => setCopiedReceipt(false), 2200);
     } catch {
@@ -367,8 +884,45 @@ function InfinityCastleForm({
 
   return (
     <>
-      {/* TOP-RIGHT CASTLE HUD: Wing Stamp Pill + Tactile Surface Ascent Button */}
-      <div className="fixed top-4 right-4 sm:top-5 sm:right-5 z-40 flex items-center gap-2 sm:gap-2.5">
+      {/* TOP-RIGHT CASTLE HUD: Cloud Sync Status + Wing Stamp Pill + Tactile Surface Ascent Button */}
+      <div className="fixed top-4 right-4 sm:top-5 sm:right-5 z-40 flex flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+        {syncStatus === 'reauth' ? (
+          <button
+            type="button"
+            onClick={onRequireReauth}
+            className="hidden sm:flex h-11 px-3 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] font-bold tracking-[0.14em] uppercase items-center gap-1.5 cursor-pointer"
+          >
+            RE-VERIFY TO SYNC
+          </button>
+        ) : (
+          <div
+            title={`Signed in as ${authUser.email}`}
+            className="hidden sm:flex h-11 px-3 bg-[#180b0d]/95 text-[#fbf1dc] border-[2.5px] border-[#fbf1dc]/75 shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] font-bold tracking-[0.12em] uppercase items-center gap-2 select-none"
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full ${
+                syncStatus === 'syncing' || syncStatus === 'loading'
+                  ? 'bg-[#f4b459] animate-pulse'
+                  : syncStatus === 'error'
+                    ? 'bg-[#d94832]'
+                    : 'bg-[#56d49b]'
+              }`}
+            />
+            <span>
+              {syncStatus === 'loading'
+                ? 'LOADING DRAFT...'
+                : syncStatus === 'syncing'
+                  ? 'SAVING...'
+                  : syncStatus === 'saved'
+                    ? 'CLOUD SAVED'
+                    : syncStatus === 'error'
+                      ? 'SAVED LOCALLY'
+                      : 'AUTO-SAVED'}
+            </span>
+          </div>
+        )}
+
         <div
           className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#080305] flex items-center gap-2.5 select-none"
         >
@@ -401,88 +955,13 @@ function InfinityCastleForm({
       </div>
 
       {/* INTERACTIVE RIGHT-EDGE MANGA CHAPTER SPINE (Click any Wing or Question to fly there!) */}
-      <nav
-        aria-label="Infinity Castle Wings"
-        className="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-1.5 select-none"
-      >
-        <div className="bg-[#120709]/95 border-[2.5px] border-[#fbf1dc] shadow-[5px_5px_0px_#060204] p-2 flex flex-col gap-1.5">
-          {SPINE_SECTIONS.map((secId) => {
-            const meta = CASTLE_SECTIONS[secId];
-            const isActive = currentSectionId === secId;
-            const secStops = STOPS_BY_SECTION[secId];
-            const secQuestions = secStops.filter((s) => s.kind === 'question');
-            const secAnswered = secQuestions.filter((s) => isQuestionAnswered(s, answers)).length;
-            const allSecDone = secQuestions.length > 0 && secAnswered === secQuestions.length;
-
-            return (
-              <div key={secId} className="flex flex-col items-end">
-                <button
-                  type="button"
-                  onClick={() => onJumpToStop(FIRST_STOP_BY_SECTION[secId])}
-                  aria-current={isActive ? 'step' : undefined}
-                  title={`Fly to ${meta.title}`}
-                  className={`group flex items-center gap-2 px-2 py-1 border-2 transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-[#fbf1dc] text-[#211613] border-[#211613] shadow-[2px_2px_0px_#d94832]'
-                      : 'bg-transparent text-[#faeed8]/75 border-transparent hover:border-[#faeed8]/40 hover:text-[#fff6e6]'
-                  }`}
-                >
-                  <span className="font-mono-tech text-[9.5px] font-bold tracking-[0.14em] uppercase">
-                    {meta.shortTitle}
-                  </span>
-                  <span
-                    className={`w-6 h-6 flex items-center justify-center font-serif font-bold text-xs border transition-transform ${
-                      isActive
-                        ? 'text-[#fff6e6] border-[#211613] scale-105'
-                        : allSecDone
-                          ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
-                          : 'bg-[#221114] text-[#faeed8] border-[#faeed8]/35 group-hover:border-[#f4b459]'
-                    }`}
-                    style={isActive ? { backgroundColor: meta.accentHex } : undefined}
-                  >
-                    {meta.kanji}
-                  </span>
-                </button>
-
-                {/* Expandable clickable question ticks inside the active wing */}
-                {isActive && secQuestions.length > 0 && (
-                  <div className="flex items-center justify-end flex-wrap gap-1 pt-1.5 pb-1 pr-1 max-w-[116px]">
-                    {secQuestions.map((qs) => {
-                      const isCurQ = activeStop?.index === qs.index;
-                      const isDone = isQuestionAnswered(qs, answers);
-                      return (
-                        <button
-                          key={qs.id}
-                          type="button"
-                          onClick={() => onJumpToStop(qs.index)}
-                          title={`Q${qs.questionNumber}: ${qs.prompt}`}
-                          aria-label={`Jump to Question ${qs.questionNumber}`}
-                          className={`w-3.5 h-3.5 border transition-all cursor-pointer flex items-center justify-center font-mono-tech text-[7px] font-bold ${
-                            isCurQ
-                              ? 'bg-[#f4b459] text-[#14080a] border-[#fff6e6] scale-125'
-                              : isDone
-                                ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
-                                : 'bg-[#1a0c0e] text-[#faeed8]/50 border-[#faeed8]/35 hover:border-[#f4b459]'
-                          }`}
-                        >
-                          {isCurQ ? '•' : ''}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          <div className="mt-1 pt-1.5 border-t border-[#faeed8]/20 px-1.5 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-[#faeed8]/75">
-            <span>DOSSIER</span>
-            <strong className="text-[#f4b459]">
-              {answeredCount}/{TOTAL_QUESTIONS}
-            </strong>
-          </div>
-        </div>
-      </nav>
+      <CastleSpineNav
+        currentSectionId={currentSectionId}
+        activeStopIndex={activeStopIndex}
+        answeredCount={answeredCount}
+        answeredSignature={answeredSignature}
+        onJumpToStop={onJumpToStop}
+      />
 
       {/* BIG CAMERA JUMP CINEMATIC TICKER (shown while banking along 3D Bézier flight between Wings) */}
       <div
@@ -514,7 +993,7 @@ function InfinityCastleForm({
 
       {/* INITIAL SCROLL PROMPT AT CASTLE ENTRANCE */}
       <div
-        className="scroll-prompt-anim fixed bottom-5 left-1/2 z-30 pointer-events-none transition-opacity duration-300"
+        className={`${castleProgress < 0.018 ? 'scroll-prompt-anim' : '-translate-x-1/2'} fixed bottom-5 left-1/2 z-30 pointer-events-none transition-opacity duration-300`}
         style={{ opacity: castleProgress < 0.018 ? 1 : 0 }}
       >
         <div className="bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#d94832] px-4 py-1.5 rounded-full flex items-center gap-2">
@@ -529,16 +1008,13 @@ function InfinityCastleForm({
         <div
           ref={cardContainerRef}
           className="w-full max-w-[660px] will-change-transform"
-          style={{
-            opacity: activeStop ? 1 : 0,
-            pointerEvents: activeStop ? 'auto' : 'none',
-          }}
+          style={INITIAL_CARD_CONTAINER_STYLE}
         >
           {activeStop && (
             <div className={`castle-stacked-shell ${wingShellClass}`}>
 
               {/* =================================================================
-                  1. PROLOGUE / INTRO — MANGA COVER SPREAD (echoes Surface Station 1)
+                  1. PROLOGUE / INTRO - MANGA COVER SPREAD (echoes Surface Station 1)
                  ================================================================= */}
               {activeStop.kind === 'intro' && (
                 <div className="relative bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
@@ -557,7 +1033,7 @@ function InfinityCastleForm({
                           <span>[ ANSWER HONESTLY !! ]</span>
                         </div>
                         <h1 className="font-display text-2xl sm:text-4xl uppercase leading-[1.03] tracking-tight text-[#fff7e6]">
-                          ANIME REALM —<br />
+                          ANIME REALM -<br />
                           <span className="text-[#f4b459]">TECH TEAM QUESTIONNAIRE</span>
                         </h1>
                       </div>
@@ -624,10 +1100,15 @@ function InfinityCastleForm({
                   </div>
 
                   {/* Pinned Intro Footer */}
-                  <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f2e2c4] border-t-[2.5px] border-[#211613] flex items-center justify-between gap-3">
-                    <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-[#5e3c2c]">
-                      PROGRESS SAVED AUTOMATICALLY
-                    </span>
+                  <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f2e2c4] border-t-[2.5px] border-[#211613] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col leading-tight">
+                      <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-[#5e3c2c]">
+                        {submittedAt ? 'APPLICATION SUBMITTED · EDITABLE' : 'PROGRESS SAVED AUTOMATICALLY'}
+                      </span>
+                      <span className="font-mono-tech text-[10px] text-[#7b4a34] mt-0.5 truncate max-w-[260px]">
+                        {authUser.email}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => onJumpToStop(activeStop.index + 1)}
@@ -640,7 +1121,7 @@ function InfinityCastleForm({
               )}
 
               {/* =================================================================
-                  2. WING I (SECTION A, Q1–Q8) — WASHI & VERMILION HANKO REGISTRY
+                  2. WING I (SECTION A, Q1–Q8) - WASHI & VERMILION HANKO REGISTRY
                  ================================================================= */}
               {activeStop.kind === 'question' && activeStop.sectionId === 'A' && (
                 <div className="relative bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] flex max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
@@ -777,7 +1258,7 @@ function InfinityCastleForm({
               )}
 
               {/* =================================================================
-                  3. WING II (SECTION B, Q9–Q12) — ARCHITECTURAL SKETCH MAP FOLIO (IMAGE 1!)
+                  3. WING II (SECTION B, Q9–Q12) - ARCHITECTURAL SKETCH MAP FOLIO (IMAGE 1!)
                  ================================================================= */}
               {activeStop.kind === 'question' && activeStop.sectionId === 'B' && (
                 <div className="relative bg-[#faf4e8] text-[#181312] border-[3px] border-[#181312] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden pattern-sketch-grid">
@@ -896,6 +1377,9 @@ function InfinityCastleForm({
                           rows={4}
                           value={activeAnswerStr}
                           onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                          onPaste={(e) => handleSubjectivePaste(activeStop.id, e)}
+                          onDrop={(e) => handleSubjectiveDrop(activeStop.id, e)}
+                          onBeforeInput={(e) => handleSubjectiveBeforeInput(activeStop.id, e)}
                           placeholder={activeStop.placeholder}
                           className="castle-input-sketch pattern-washi-lines resize-y min-h-[120px] max-h-[240px]"
                         />
@@ -934,7 +1418,7 @@ function InfinityCastleForm({
               )}
 
               {/* =================================================================
-                  4. WING III (SECTION C, Q13–Q15) — DOMA'S LOTUS TEMPLE CASE SCROLLS (IMAGE 3!)
+                  4. WING III (SECTION C, Q13–Q15) - DOMA'S LOTUS TEMPLE CASE SCROLLS (IMAGE 3!)
                  ================================================================= */}
               {activeStop.kind === 'question' && activeStop.sectionId === 'C' && (
                 <div className="relative bg-[#07161a] text-[#f4f7f2] border-[3px] border-[#7ce6c8] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden pattern-lotus-ripple">
@@ -988,6 +1472,9 @@ function InfinityCastleForm({
                         rows={4}
                         value={activeAnswerStr}
                         onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                        onPaste={(e) => handleSubjectivePaste(activeStop.id, e)}
+                        onDrop={(e) => handleSubjectiveDrop(activeStop.id, e)}
+                        onBeforeInput={(e) => handleSubjectiveBeforeInput(activeStop.id, e)}
                         placeholder={activeStop.placeholder}
                         className="castle-input-lotus resize-y min-h-[124px] max-h-[240px]"
                       />
@@ -1022,7 +1509,7 @@ function InfinityCastleForm({
               )}
 
               {/* =================================================================
-                  5. WING IV (SECTION D, Q16–Q21) — GOLD-LEAF BYOBU & SAKURA FOLIO
+                  5. WING IV (SECTION D, Q16–Q21) - GOLD-LEAF BYOBU & SAKURA FOLIO
                  ================================================================= */}
               {activeStop.kind === 'question' && activeStop.sectionId === 'D' && (
                 <div className="relative bg-[#1b1214] text-[#fbf1dc] border-[3px] border-[#e8c26b] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
@@ -1078,6 +1565,9 @@ function InfinityCastleForm({
                         rows={4}
                         value={activeAnswerStr}
                         onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                        onPaste={(e) => handleSubjectivePaste(activeStop.id, e)}
+                        onDrop={(e) => handleSubjectiveDrop(activeStop.id, e)}
+                        onBeforeInput={(e) => handleSubjectiveBeforeInput(activeStop.id, e)}
                         placeholder={activeStop.placeholder}
                         className="castle-input-folio resize-y min-h-[120px] max-h-[240px]"
                       />
@@ -1124,7 +1614,7 @@ function InfinityCastleForm({
               )}
 
               {/* =================================================================
-                  6. FINAL CHAMBER — AKAZA'S COMPASS ARENA & DOSSIER DISPATCH (IMAGE 2!)
+                  6. FINAL CHAMBER - AKAZA'S COMPASS ARENA & DOSSIER DISPATCH (IMAGE 2!)
                  ================================================================= */}
               {activeStop.kind === 'submit' && (
                 <div className="relative bg-[#fbf1dc] text-[#1a1418] border-[3px] border-[#101828] flex flex-col max-h-[80dvh] sm:max-h-[85dvh] overflow-hidden">
