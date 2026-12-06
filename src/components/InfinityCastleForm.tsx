@@ -1,0 +1,1333 @@
+'use client';
+
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  CASTLE_SECTIONS,
+  CASTLE_STOPS,
+  DOMAIN_CODES,
+  RECRUITMENT_INTRO_PARAGRAPHS,
+  TOTAL_QUESTIONS,
+  getAnsweredQuestionCount,
+  getMissingRequiredStops,
+  isQuestionAnswered,
+  type CastleSectionId,
+  type CastleStop,
+  type FormAnswers,
+} from '@/lib/questionnaireData';
+
+const STORAGE_KEY = 'anime_realm_tech_recruitment_v1';
+
+interface InfinityCastleFormProps {
+  visible: boolean;
+  activeStopIndex: number;
+  currentSectionId: CastleSectionId;
+  isInSectionJump: boolean;
+  jumpToSection: CastleSectionId | null;
+  castleProgress: number;
+  cardContainerRef: RefObject<HTMLDivElement | null>;
+  onJumpToStop: (stopIndex: number) => void;
+  onExitCastle: () => void;
+}
+
+const SPINE_SECTIONS: CastleSectionId[] = ['intro', 'A', 'B', 'C', 'D', 'submit'];
+const FOUR_WINGS: CastleSectionId[] = ['A', 'B', 'C', 'D'];
+
+const FIRST_STOP_BY_SECTION: Record<CastleSectionId, number> = SPINE_SECTIONS.reduce(
+  (acc, sec) => {
+    const found = CASTLE_STOPS.find((s) => s.sectionId === sec);
+    acc[sec] = found ? found.index : 0;
+    return acc;
+  },
+  {} as Record<CastleSectionId, number>
+);
+
+const STOPS_BY_SECTION: Record<CastleSectionId, CastleStop[]> = SPINE_SECTIONS.reduce(
+  (acc, sec) => {
+    acc[sec] = CASTLE_STOPS.filter((s) => s.sectionId === sec);
+    return acc;
+  },
+  {} as Record<CastleSectionId, CastleStop[]>
+);
+
+/** Compact bespoke schematic badge for Section C's 3 Practical Problem-Solving Case Studies (Doma's Lotus Temple) */
+function TrialSchematicStrip({ variant }: { variant: CastleStop['cardVariant'] }) {
+  if (variant === 'case-editorial') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
+        <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">WRITER</span>
+        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <span className="px-2 py-0.5 bg-[#f06834] text-[#fff8ec] font-bold">EDITOR REVIEW</span>
+        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <span className="px-2 py-0.5 bg-[#7ce6c8] text-[#08161a] font-bold">READER FEED</span>
+      </div>
+    );
+  }
+  if (variant === 'case-qr') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
+        <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">[ QR SCAN ]</span>
+        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <span className="px-2 py-0.5 bg-[#f06834] text-[#fff8ec] font-bold">USER × POKÉMON LOCK</span>
+        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <span className="px-2 py-0.5 border border-[#a6ddff] text-[#a6ddff] font-bold">1× CLAIM</span>
+      </div>
+    );
+  }
+  if (variant === 'case-git') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
+        <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">DEV A</span>
+        <span className="text-[#f06834] font-bold">⤭ CONFLICT ⤬</span>
+        <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">DEV B</span>
+        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <span className="px-2 py-0.5 bg-[#7ce6c8] text-[#08161a] font-bold">CLEAN MERGE</span>
+      </div>
+    );
+  }
+  return null;
+}
+
+/** Architectural compass & pencil-crosshair corner watermark for Wing II Sketch Map cards */
+function SketchCrosshairSVG() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 120 120"
+      className="absolute top-1 right-1 w-24 h-24 opacity-20 pointer-events-none text-[#181312]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.2"
+    >
+      <circle cx="68" cy="52" r="34" strokeDasharray="5 4" />
+      <circle cx="68" cy="52" r="18" />
+      <path d="M68 8 V96 M24 52 H112 M44 28 L92 76 M92 28 L44 76" />
+    </svg>
+  );
+}
+
+/** 12-Point Snowflake Compass Needle (破壊殺・羅針) crest for Akaza's Final Arena */
+function AkazaCompassSVG() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 120 120"
+      className="absolute -right-4 -top-4 w-32 h-32 opacity-25 pointer-events-none text-[#72c8ff]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    >
+      <circle cx="60" cy="60" r="46" />
+      <circle cx="60" cy="60" r="34" strokeDasharray="4 3" />
+      <circle cx="60" cy="60" r="14" />
+      {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg) => (
+        <line
+          key={deg}
+          x1="60"
+          y1="60"
+          x2={60 + Math.cos((deg * Math.PI) / 180) * (deg % 60 === 0 ? 54 : 42)}
+          y2={60 + Math.sin((deg * Math.PI) / 180) * (deg % 60 === 0 ? 54 : 42)}
+        />
+      ))}
+    </svg>
+  );
+}
+
+/** Subtle SVG Seigaiha (wave) ribbon for Wing IV Gold-Leaf Byobu cards */
+function SeigaihaBandSVG() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 400 28"
+      preserveAspectRatio="none"
+      className="w-full h-5 opacity-30 pointer-events-none text-[#e8c26b]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+    >
+      <defs>
+        <pattern id="seigaiha-pat" width="40" height="24" patternUnits="userSpaceOnUse">
+          <path d="M0 24 A20 20 0 0 1 40 24 M6 24 A14 14 0 0 1 34 24 M12 24 A8 8 0 0 1 28 24" />
+          <path d="M-20 12 A20 20 0 0 1 20 12 M20 12 A20 20 0 0 1 60 12" />
+        </pattern>
+      </defs>
+      <rect width="400" height="28" fill="url(#seigaiha-pat)" />
+    </svg>
+  );
+}
+
+function InfinityCastleForm({
+  visible,
+  activeStopIndex,
+  currentSectionId,
+  isInSectionJump,
+  jumpToSection,
+  castleProgress,
+  cardContainerRef,
+  onJumpToStop,
+  onExitCastle,
+}: InfinityCastleFormProps) {
+  const [answers, setAnswers] = useState<FormAnswers>({});
+  const [otherDomainText, setOtherDomainText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [showMissingAlert, setShowMissingAlert] = useState(false);
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
+
+  const panelScrollRef = useRef<HTMLDivElement | null>(null);
+  const hydratedRef = useRef(false);
+  const userDirtyRef = useRef(false);
+  const hasPendingSaveRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestDraftRef = useRef({ answers, otherDomainText });
+  latestDraftRef.current = { answers, otherDomainText };
+
+  const flushDraftNow = () => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!hydratedRef.current || !hasPendingSaveRef.current) return;
+    hasPendingSaveRef.current = false;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(latestDraftRef.current));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.answers && typeof parsed.answers === 'object') {
+            setAnswers(parsed.answers);
+          }
+          if (typeof parsed.otherDomainText === 'string') {
+            setOtherDomainText(parsed.otherDomainText);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    } finally {
+      hydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current || !userDirtyRef.current) return;
+    hasPendingSaveRef.current = true;
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      flushDraftNow();
+    }, 400);
+  }, [answers, otherDomainText]);
+
+  useEffect(() => {
+    const handlePageHide = () => flushDraftNow();
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      flushDraftNow();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (panelScrollRef.current) {
+      panelScrollRef.current.scrollTop = 0;
+    }
+  }, [activeStopIndex]);
+
+  const activeStop: CastleStop | null =
+    activeStopIndex >= 0 && activeStopIndex < CASTLE_STOPS.length
+      ? CASTLE_STOPS[activeStopIndex]
+      : null;
+
+  const missingRequired = useMemo(() => getMissingRequiredStops(answers), [answers]);
+  const answeredCount = useMemo(() => getAnsweredQuestionCount(answers), [answers]);
+  const requiredTotal = useMemo(
+    () => CASTLE_STOPS.filter((s) => s.kind === 'question' && s.required).length,
+    []
+  );
+  const requiredAnswered = requiredTotal - missingRequired.length;
+
+  const wingStats = useMemo(() => {
+    return FOUR_WINGS.map((secId) => {
+      const stops = STOPS_BY_SECTION[secId];
+      const answered = stops.filter((s) => isQuestionAnswered(s, answers)).length;
+      const reqMissing = stops.filter((s) => s.required && !isQuestionAnswered(s, answers)).length;
+      return {
+        secId,
+        meta: CASTLE_SECTIONS[secId],
+        total: stops.length,
+        answered,
+        reqMissing,
+        firstStopIndex: FIRST_STOP_BY_SECTION[secId],
+      };
+    });
+  }, [answers]);
+
+  const currentSectionMeta = CASTLE_SECTIONS[currentSectionId];
+  const jumpTargetMeta = jumpToSection ? CASTLE_SECTIONS[jumpToSection] : null;
+
+  const setFieldValue = (id: string, value: string) => {
+    userDirtyRef.current = true;
+    setAnswers((prev) => ({ ...prev, [id]: value }));
+    if (showMissingAlert) setShowMissingAlert(false);
+  };
+
+  const toggleDomain = (option: string) => {
+    userDirtyRef.current = true;
+    setAnswers((prev) => {
+      const existing = Array.isArray(prev.domains) ? prev.domains : [];
+      const next = existing.includes(option)
+        ? existing.filter((x) => x !== option)
+        : [...existing, option];
+      return { ...prev, domains: next };
+    });
+    if (showMissingAlert) setShowMissingAlert(false);
+  };
+
+  const buildPayload = () => ({
+    submittedAt: new Date().toISOString(),
+    club: 'Anime Realm — Technical Team Recruitment',
+    answers: {
+      ...answers,
+      otherDomainDetail:
+        Array.isArray(answers.domains) && answers.domains.includes('Other')
+          ? otherDomainText.trim()
+          : '',
+    },
+  });
+
+  const handleSubmit = async () => {
+    setSubmitError(null);
+    if (missingRequired.length > 0) {
+      setShowMissingAlert(true);
+      return;
+    }
+
+    setSubmitting(true);
+    const payload = buildPayload();
+    const endpoint = process.env.NEXT_PUBLIC_APPLICATION_ENDPOINT;
+
+    try {
+      if (endpoint) {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          throw new Error(`Submission failed (${res.status})`);
+        }
+      } else {
+        await new Promise((r) => setTimeout(r, 420));
+      }
+      setSubmittedAt(payload.submittedAt);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Something went wrong while submitting.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopySummary = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(buildPayload(), null, 2));
+      setCopiedReceipt(true);
+      setTimeout(() => setCopiedReceipt(false), 2200);
+    } catch {
+      // Ignore clipboard permission denial
+    }
+  };
+
+  if (!visible) return null;
+
+  const activeAnswerStr =
+    activeStop && typeof answers[activeStop.id] === 'string'
+      ? (answers[activeStop.id] as string)
+      : '';
+  const activeAnswered = activeStop ? isQuestionAnswered(activeStop, answers) : false;
+  const activeWordCount = activeAnswerStr.trim()
+    ? activeAnswerStr.trim().split(/\s+/).length
+    : 0;
+  const selectedDomainsCount = Array.isArray(answers.domains) ? answers.domains.length : 0;
+
+  const wingShellClass = activeStop
+    ? `castle-wing-${activeStop.sectionId}`
+    : `castle-wing-${currentSectionId}`;
+
+  return (
+    <>
+      {/* TOP-RIGHT CASTLE HUD: Wing Stamp Pill + Tactile Surface Ascent Button */}
+      <div className="fixed top-4 right-4 sm:top-5 sm:right-5 z-40 flex items-center gap-2 sm:gap-2.5">
+        <div
+          className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#080305] flex items-center gap-2.5 select-none"
+        >
+          <span
+            className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center font-serif font-bold text-xs sm:text-sm text-[#fff6e6] border-[2px] border-[#211613]"
+            style={{ backgroundColor: currentSectionMeta.accentHex }}
+          >
+            {currentSectionMeta.kanji}
+          </span>
+          <div className="flex flex-col leading-none">
+            <span className="font-mono-tech text-[9px] sm:text-[10px] font-bold tracking-[0.15em] uppercase text-[#7b4a34]">
+              {currentSectionMeta.motifLabel}
+            </span>
+            <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.08em] text-[#211613] uppercase mt-0.5">
+              {activeStop?.questionNumber
+                ? `Q${String(activeStop.questionNumber).padStart(2, '0')} / ${TOTAL_QUESTIONS}`
+                : currentSectionMeta.shortTitle}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onExitCastle}
+          title="Ascend back to Sakura Street"
+          className="h-11 px-3 sm:px-3.5 bg-[#180b0d] text-[#fbf1dc] hover:bg-[#edb8c4] hover:text-[#211613] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer active:translate-y-0.5"
+        >
+          SURFACE ↑
+        </button>
+      </div>
+
+      {/* INTERACTIVE RIGHT-EDGE MANGA CHAPTER SPINE (Click any Wing or Question to fly there!) */}
+      <nav
+        aria-label="Infinity Castle Wings"
+        className="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-1.5 select-none"
+      >
+        <div className="bg-[#120709]/95 border-[2.5px] border-[#fbf1dc] shadow-[5px_5px_0px_#060204] p-2 flex flex-col gap-1.5">
+          {SPINE_SECTIONS.map((secId) => {
+            const meta = CASTLE_SECTIONS[secId];
+            const isActive = currentSectionId === secId;
+            const secStops = STOPS_BY_SECTION[secId];
+            const secQuestions = secStops.filter((s) => s.kind === 'question');
+            const secAnswered = secQuestions.filter((s) => isQuestionAnswered(s, answers)).length;
+            const allSecDone = secQuestions.length > 0 && secAnswered === secQuestions.length;
+
+            return (
+              <div key={secId} className="flex flex-col items-end">
+                <button
+                  type="button"
+                  onClick={() => onJumpToStop(FIRST_STOP_BY_SECTION[secId])}
+                  aria-current={isActive ? 'step' : undefined}
+                  title={`Fly to ${meta.title}`}
+                  className={`group flex items-center gap-2 px-2 py-1 border-2 transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-[#fbf1dc] text-[#211613] border-[#211613] shadow-[2px_2px_0px_#d94832]'
+                      : 'bg-transparent text-[#faeed8]/75 border-transparent hover:border-[#faeed8]/40 hover:text-[#fff6e6]'
+                  }`}
+                >
+                  <span className="font-mono-tech text-[9.5px] font-bold tracking-[0.14em] uppercase">
+                    {meta.shortTitle}
+                  </span>
+                  <span
+                    className={`w-6 h-6 flex items-center justify-center font-serif font-bold text-xs border transition-transform ${
+                      isActive
+                        ? 'text-[#fff6e6] border-[#211613] scale-105'
+                        : allSecDone
+                          ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
+                          : 'bg-[#221114] text-[#faeed8] border-[#faeed8]/35 group-hover:border-[#f4b459]'
+                    }`}
+                    style={isActive ? { backgroundColor: meta.accentHex } : undefined}
+                  >
+                    {meta.kanji}
+                  </span>
+                </button>
+
+                {/* Expandable clickable question ticks inside the active wing */}
+                {isActive && secQuestions.length > 0 && (
+                  <div className="flex items-center justify-end flex-wrap gap-1 pt-1.5 pb-1 pr-1 max-w-[116px]">
+                    {secQuestions.map((qs) => {
+                      const isCurQ = activeStop?.index === qs.index;
+                      const isDone = isQuestionAnswered(qs, answers);
+                      return (
+                        <button
+                          key={qs.id}
+                          type="button"
+                          onClick={() => onJumpToStop(qs.index)}
+                          title={`Q${qs.questionNumber}: ${qs.prompt}`}
+                          aria-label={`Jump to Question ${qs.questionNumber}`}
+                          className={`w-3.5 h-3.5 border transition-all cursor-pointer flex items-center justify-center font-mono-tech text-[7px] font-bold ${
+                            isCurQ
+                              ? 'bg-[#f4b459] text-[#14080a] border-[#fff6e6] scale-125'
+                              : isDone
+                                ? 'bg-[#c93828] text-[#fff6e6] border-[#faeed8]/70'
+                                : 'bg-[#1a0c0e] text-[#faeed8]/50 border-[#faeed8]/35 hover:border-[#f4b459]'
+                          }`}
+                        >
+                          {isCurQ ? '•' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <div className="mt-1 pt-1.5 border-t border-[#faeed8]/20 px-1.5 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-[#faeed8]/75">
+            <span>DOSSIER</span>
+            <strong className="text-[#f4b459]">
+              {answeredCount}/{TOTAL_QUESTIONS}
+            </strong>
+          </div>
+        </div>
+      </nav>
+
+      {/* BIG CAMERA JUMP CINEMATIC TICKER (shown while banking along 3D Bézier flight between Wings) */}
+      <div
+        className="fixed bottom-8 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-300"
+        style={{
+          opacity: isInSectionJump && jumpTargetMeta ? 1 : 0,
+          transform: `translate(-50%, ${isInSectionJump ? '0px' : '12px'})`,
+        }}
+      >
+        {jumpTargetMeta && (
+          <div className="bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] shadow-[6px_6px_0px_#080305] px-5 py-2.5 flex items-center gap-3.5">
+            <span
+              className="w-9 h-9 flex items-center justify-center font-serif font-bold text-lg text-[#fff6e6] border-2 border-[#211613] shadow-[2px_2px_0px_#211613]"
+              style={{ backgroundColor: jumpTargetMeta.accentHex }}
+            >
+              {jumpTargetMeta.kanji}
+            </span>
+            <div className="flex flex-col leading-tight">
+              <span className="font-mono-tech text-[10px] font-bold tracking-[0.2em] text-[#8c3d28] uppercase">
+                {jumpTargetMeta.corridorName}
+              </span>
+              <span className="font-display text-sm sm:text-base tracking-wide text-[#211613] uppercase">
+                {jumpTargetMeta.title}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* INITIAL SCROLL PROMPT AT CASTLE ENTRANCE */}
+      <div
+        className="scroll-prompt-anim fixed bottom-5 left-1/2 z-30 pointer-events-none transition-opacity duration-300"
+        style={{ opacity: castleProgress < 0.018 ? 1 : 0 }}
+      >
+        <div className="bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#d94832] px-4 py-1.5 rounded-full flex items-center gap-2">
+          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
+            SCROLL TO TRAVERSE THE CASTLE ↓
+          </span>
+        </div>
+      </div>
+
+      {/* FLOATING 3D-SYNCED EDITORIAL MANGA DOSSIER STATION */}
+      <div className="fixed inset-0 z-20 flex items-center justify-center p-3.5 sm:p-6 md:pr-44 pointer-events-none">
+        <div
+          ref={cardContainerRef}
+          className="w-full max-w-[660px] will-change-transform"
+          style={{
+            opacity: activeStop ? 1 : 0,
+            pointerEvents: activeStop ? 'auto' : 'none',
+          }}
+        >
+          {activeStop && (
+            <div className={`castle-stacked-shell ${wingShellClass}`}>
+
+              {/* =================================================================
+                  1. PROLOGUE / INTRO — MANGA COVER SPREAD (echoes Surface Station 1)
+                 ================================================================= */}
+              {activeStop.kind === 'intro' && (
+                <div className="relative bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
+                  {/* Top Crimson Poster Masthead */}
+                  <div className="relative bg-[#180c0d] text-[#fbf1dc] px-5 py-4 sm:px-7 sm:py-5 border-b-[3px] border-[#211613] overflow-hidden">
+                    <div className="pattern-halftone-gold absolute inset-0 opacity-60 pointer-events-none" />
+                    {/* Viewfinder Brackets echoing Surface Station 1 */}
+                    <span aria-hidden="true" className="absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#f4b459]" />
+                    <span aria-hidden="true" className="absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#f4b459]" />
+                    <span aria-hidden="true" className="absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#f4b459]" />
+                    <span aria-hidden="true" className="absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#f4b459]" />
+
+                    <div className="relative z-10 flex items-start justify-between gap-4">
+                      <div>
+                        <div className="inline-flex items-center gap-2 px-2.5 py-0.5 bg-[#d94832] text-[#fff7e6] border-2 border-[#fbf1dc] font-mono-tech text-[10px] font-bold uppercase tracking-[0.16em] mb-2.5">
+                          <span>[ ANSWER HONESTLY !! ]</span>
+                        </div>
+                        <h1 className="font-display text-2xl sm:text-4xl uppercase leading-[1.03] tracking-tight text-[#fff7e6]">
+                          ANIME REALM —<br />
+                          <span className="text-[#f4b459]">TECH TEAM QUESTIONNAIRE</span>
+                        </h1>
+                      </div>
+                      <div className="hidden sm:flex flex-col items-center gap-1 shrink-0">
+                        <span className="castle-hanko w-11 h-11 text-xl">{CASTLE_SECTIONS.intro.kanji}</span>
+                        <span className="font-mono-tech text-[9px] tracking-[0.2em] text-[#edb8c4] uppercase">
+                          {TOTAL_QUESTIONS} Qs
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Washi Manifesto Body + 4-Wing Preview Strip */}
+                  <div
+                    ref={panelScrollRef}
+                    className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-7 sm:py-5 pattern-washi-lines"
+                  >
+                    <div className="space-y-2.5 font-mono-tech text-xs sm:text-[13px] leading-relaxed text-[#2c1e1a]">
+                      {RECRUITMENT_INTRO_PARAGRAPHS.map((para, idx) => (
+                        <p
+                          key={idx}
+                          className={
+                            idx === 3
+                              ? 'px-3 py-2 bg-[#edb8c4]/45 border-l-4 border-[#c93828] font-bold text-[#1d1210]'
+                              : ''
+                          }
+                        >
+                          {para}
+                        </p>
+                      ))}
+                    </div>
+
+                    {/* Clickable 4-Wing Architectural Map Preview */}
+                    <div className="mt-4 pt-3.5 border-t-2 border-dashed border-[#211613]/25">
+                      <p className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.18em] text-[#7b4a34] mb-2">
+                        4 CASTLE WINGS TO TRAVERSE (CLICK ANY TO JUMP):
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {wingStats.map((w) => (
+                          <button
+                            key={w.secId}
+                            type="button"
+                            onClick={() => onJumpToStop(w.firstStopIndex)}
+                            className="text-left p-2 bg-[#fff9ec] hover:bg-[#edb8c4]/45 border-2 border-[#211613] shadow-[2px_2px_0px_#211613] transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span
+                                className="w-5 h-5 flex items-center justify-center font-serif font-bold text-[11px] text-[#fff6e6] border border-[#211613]"
+                                style={{ backgroundColor: w.meta.accentHex }}
+                              >
+                                {w.meta.kanji}
+                              </span>
+                              <span className="font-mono-tech text-[9px] font-bold text-[#7b4a34]">
+                                {w.answered}/{w.total}
+                              </span>
+                            </div>
+                            <span className="block font-display text-[11px] uppercase leading-tight text-[#211613]">
+                              {w.meta.shortTitle}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Pinned Intro Footer */}
+                  <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f2e2c4] border-t-[2.5px] border-[#211613] flex items-center justify-between gap-3">
+                    <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.14em] text-[#5e3c2c]">
+                      PROGRESS SAVED AUTOMATICALLY
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToStop(activeStop.index + 1)}
+                      className="px-5 py-2 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#211613] font-display text-xs sm:text-sm uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer"
+                    >
+                      ENTER WING I →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  2. WING I (SECTION A, Q1–Q8) — WASHI & VERMILION HANKO REGISTRY
+                 ================================================================= */}
+              {activeStop.kind === 'question' && activeStop.sectionId === 'A' && (
+                <div className="relative bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] flex max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
+                  {/* Left Vertical Japanese Spine Rail (breaks rectangular monotony!) */}
+                  <div className="hidden sm:flex w-12 shrink-0 bg-[#211613] text-[#fbf1dc] flex-col items-center justify-between py-4 border-r-[3px] border-[#211613] select-none">
+                    <span className="castle-hanko w-8 h-8 text-sm">{CASTLE_SECTIONS.A.kanji}</span>
+                    <span className="writing-vertical font-serif text-xs tracking-[0.28em] text-[#f4b459] font-bold">
+                      {CASTLE_SECTIONS.A.verticalJp}
+                    </span>
+                    <span className="font-mono-tech text-[10px] font-bold text-[#edb8c4]">
+                      {String(activeStop.questionNumber).padStart(2, '0')}
+                    </span>
+                  </div>
+
+                  {/* Main Washi Registry Card Column */}
+                  <div className="flex-1 min-w-0 flex flex-col">
+                    {/* Top Registration Strip (distinct for Identity vs Signal links!) */}
+                    <div
+                      className={`shrink-0 px-5 py-2.5 sm:px-6 border-b-[2.5px] border-[#211613] flex flex-wrap items-center justify-between gap-2 ${
+                        activeStop.cardVariant === 'signal'
+                          ? 'bg-[#211613] text-[#fbf1dc]'
+                          : 'bg-[#f1e1c2] text-[#211613] pattern-halftone-ink'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="sm:hidden castle-hanko-ink w-6 h-6 text-xs">{CASTLE_SECTIONS.A.kanji}</span>
+                        <span
+                          className={`font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] ${
+                            activeStop.cardVariant === 'signal' ? 'text-[#f4b459]' : 'text-[#8e2d20]'
+                          }`}
+                        >
+                          {activeStop.tagLabel || 'WING I // PERSONAL'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em]">
+                        {activeStop.optionalTag ? (
+                          <span className="px-2 py-0.5 bg-[#edb8c4] text-[#211613] border border-[#211613]">
+                            OPTIONAL
+                          </span>
+                        ) : activeStop.required ? (
+                          <span className="px-2 py-0.5 bg-[#c93828] text-[#fff8eb] border border-[#211613]">
+                            REQUIRED
+                          </span>
+                        ) : null}
+                        <span>
+                          {String(activeStop.questionNumber).padStart(2, '0')} / {TOTAL_QUESTIONS}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Card Body */}
+                    <div
+                      ref={panelScrollRef}
+                      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6 pattern-washi-lines"
+                    >
+                      <div className="flex items-baseline gap-3 mb-2">
+                        <span className="font-display text-3xl sm:text-5xl leading-none text-[#c93828] select-none">
+                          {String(activeStop.questionNumber).padStart(2, '0')}
+                        </span>
+                        <label
+                          htmlFor={`q-${activeStop.id}`}
+                          className="font-display text-xl sm:text-2xl uppercase leading-tight text-[#211613]"
+                        >
+                          {activeStop.prompt}
+                        </label>
+                      </div>
+
+                      {activeStop.helper && (
+                        <p className="font-mono-tech text-[11px] sm:text-xs leading-relaxed text-[#5e4438] mb-4 pl-1 border-l-2 border-[#c93828]/50 ml-1">
+                          {activeStop.helper}
+                        </p>
+                      )}
+
+                      <div className="mt-4">
+                        {activeStop.cardVariant === 'signal' ? (
+                          <div className="flex items-stretch">
+                            <span className="shrink-0 px-3 flex items-center bg-[#211613] text-[#f4b459] border-y-[2.5px] border-l-[2.5px] border-[#211613] font-mono-tech text-xs font-bold select-none">
+                              URL
+                            </span>
+                            <input
+                              id={`q-${activeStop.id}`}
+                              type={activeStop.inputType || 'url'}
+                              value={activeAnswerStr}
+                              onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') e.preventDefault();
+                              }}
+                              placeholder={activeStop.placeholder}
+                              className="castle-input-washi"
+                            />
+                          </div>
+                        ) : (
+                          <input
+                            id={`q-${activeStop.id}`}
+                            type={activeStop.inputType || 'text'}
+                            value={activeAnswerStr}
+                            onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.preventDefault();
+                            }}
+                            placeholder={activeStop.placeholder}
+                            className="castle-input-washi"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Pinned Washi Footer */}
+                    <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f2e2c4] border-t-[2.5px] border-[#211613] flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
+                      <span className={activeAnswered ? 'text-[#c93828] font-bold' : 'text-[#6c5244]'}>
+                        {activeAnswered ? '■ STAMPED' : '□ UNSTAMPED'}
+                      </span>
+                      <div className="flex items-center gap-2 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => onJumpToStop(activeStop.index - 1)}
+                          className="px-3 py-1.5 bg-[#fbf1dc] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        >
+                          ← PREV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onJumpToStop(activeStop.index + 1)}
+                          className="px-4 py-1.5 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        >
+                          {activeStop.localIndex === activeStop.localCount - 1
+                            ? 'LEAP TO WING II →'
+                            : 'NEXT →'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  3. WING II (SECTION B, Q9–Q12) — ARCHITECTURAL SKETCH MAP FOLIO (IMAGE 1!)
+                 ================================================================= */}
+              {activeStop.kind === 'question' && activeStop.sectionId === 'B' && (
+                <div className="relative bg-[#faf4e8] text-[#181312] border-[3px] border-[#181312] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden pattern-sketch-grid">
+                  <SketchCrosshairSVG />
+
+                  {/* Hand-Inked Architectural Map Header Bar */}
+                  <div className="relative z-10 shrink-0 px-5 py-2.5 sm:px-6 bg-[#f1e7d5] border-b-[2.5px] border-[#181312] pattern-pencil-hatch flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.15em]">
+                    <div className="flex items-center gap-2.5 bg-[#faf4e8] px-2.5 py-1 border-2 border-[#181312]">
+                      <span className="w-5 h-5 flex items-center justify-center bg-[#181312] text-[#faf4e8] font-serif font-bold text-xs">
+                        {CASTLE_SECTIONS.B.kanji}
+                      </span>
+                      <span className="text-[#181312] font-bold">
+                        {activeStop.tagLabel || 'WING II // ARCHITECTURAL MAP'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 bg-[#faf4e8] px-2 py-1 border-2 border-[#181312]">
+                      <span className="px-1.5 py-0.5 bg-[#c93828] text-[#fff8ec] font-bold text-[9px]">
+                        REQUIRED
+                      </span>
+                      <span className="text-[#181312] font-bold">
+                        {String(activeStop.questionNumber).padStart(2, '0')} / {TOTAL_QUESTIONS}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Sketch Map Body */}
+                  <div
+                    ref={panelScrollRef}
+                    className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6"
+                  >
+                    <div className="flex items-start gap-3.5 mb-3">
+                      <div className="shrink-0 w-12 h-12 sm:w-14 sm:h-14 border-[2.5px] border-[#181312] bg-[#fffdf8] flex flex-col items-center justify-center leading-none shadow-[3px_3px_0px_#c93828]">
+                        <span className="font-mono-tech text-[8px] font-bold text-[#c93828] tracking-widest">
+                          MAP
+                        </span>
+                        <span className="font-display text-xl sm:text-2xl text-[#181312]">
+                          {String(activeStop.questionNumber).padStart(2, '0')}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <label
+                          htmlFor={`q-${activeStop.id}`}
+                          className="block font-display text-lg sm:text-2xl leading-snug text-[#181312]"
+                        >
+                          {activeStop.prompt}
+                        </label>
+                        {activeStop.helper && (
+                          <p className="font-mono-tech text-[11px] sm:text-xs leading-relaxed text-[#4f423c] mt-1.5">
+                            {activeStop.helper}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Q9 Interactive Ink-Stamp Domain Matrix */}
+                    {activeStop.inputType === 'checkboxes' && activeStop.options && (
+                      <div className="mt-4">
+                        <div className="flex items-center justify-between mb-2 font-mono-tech text-[10px] uppercase tracking-[0.16em] text-[#594b45]">
+                          <span>PLOT TECHNICAL DOMAINS</span>
+                          <span className="px-2 py-0.5 bg-[#181312] text-[#faf4e8] font-bold">
+                            {selectedDomainsCount} PLOTTED
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                          {activeStop.options.map((opt) => {
+                            const selected =
+                              Array.isArray(answers.domains) && answers.domains.includes(opt);
+                            const code = DOMAIN_CODES[opt] || '++';
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => toggleDomain(opt)}
+                                aria-pressed={selected}
+                                className={`text-left px-2.5 py-2 border-2 font-mono-tech text-[11px] transition-all cursor-pointer flex items-center gap-2 ${
+                                  selected
+                                    ? 'bg-[#181312] text-[#faf4e8] border-[#181312] font-bold shadow-[3px_3px_0px_#c93828] -translate-y-0.5'
+                                    : 'bg-[#fffdf8] text-[#181312] border-[#181312]/65 hover:border-[#c93828]'
+                                }`}
+                              >
+                                <span
+                                  className={`px-1.5 py-0.5 text-[9px] font-bold border leading-none shrink-0 ${
+                                    selected
+                                      ? 'bg-[#c93828] text-[#fff8ec] border-[#c93828]'
+                                      : 'bg-[#f1e7d5] text-[#181312] border-[#181312]'
+                                  }`}
+                                >
+                                  {code}
+                                </span>
+                                <span className="leading-tight">{opt}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {Array.isArray(answers.domains) && answers.domains.includes('Other') && (
+                          <input
+                            type="text"
+                            value={otherDomainText}
+                            onChange={(e) => {
+                              userDirtyRef.current = true;
+                              setOtherDomainText(e.target.value);
+                            }}
+                            placeholder="Specify other technical domain(s)..."
+                            className="castle-input-sketch mt-3"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {/* Q10–Q12 Architectural Drafting Sheet Textarea */}
+                    {activeStop.inputType === 'textarea' && (
+                      <div className="mt-4">
+                        <textarea
+                          id={`q-${activeStop.id}`}
+                          rows={4}
+                          value={activeAnswerStr}
+                          onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                          placeholder={activeStop.placeholder}
+                          className="castle-input-sketch pattern-washi-lines resize-y min-h-[120px] max-h-[240px]"
+                        />
+                        <div className="mt-1.5 flex justify-end font-mono-tech text-[10px] text-[#594b45] uppercase tracking-[0.14em]">
+                          {activeWordCount} {activeWordCount === 1 ? 'WORD' : 'WORDS'} DRAFTED
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Pinned Sketch Map Footer */}
+                  <div className="relative z-10 shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f1e7d5] border-t-[2.5px] border-[#181312] flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
+                    <span className={activeAnswered ? 'text-[#c93828] font-bold' : 'text-[#594b45]'}>
+                      {activeAnswered ? '◆ INKED ON MAP' : '◇ UNCHARTED'}
+                    </span>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index - 1)}
+                        className="px-3 py-1.5 bg-[#faf4e8] hover:bg-[#181312] hover:text-[#faf4e8] text-[#181312] border-2 border-[#181312] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        ← PREV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index + 1)}
+                        className="px-4 py-1.5 bg-[#181312] hover:bg-[#c93828] text-[#faf4e8] border-2 border-[#181312] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        {activeStop.localIndex === activeStop.localCount - 1
+                          ? 'ENTER LOTUS TEMPLE →'
+                          : 'NEXT →'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  4. WING III (SECTION C, Q13–Q15) — DOMA'S LOTUS TEMPLE CASE SCROLLS (IMAGE 3!)
+                 ================================================================= */}
+              {activeStop.kind === 'question' && activeStop.sectionId === 'C' && (
+                <div className="relative bg-[#07161a] text-[#f4f7f2] border-[3px] border-[#7ce6c8] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden pattern-lotus-ripple">
+                  {/* Luminous Emerald & Temple-Vermilion Header Band */}
+                  <div className="shrink-0 px-5 py-3 sm:px-7 bg-gradient-to-r from-[#0a242b] via-[#122e36] to-[#361b18] text-[#fff8ec] border-b-[2.5px] border-[#7ce6c8] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-7 h-7 flex items-center justify-center bg-[#2ca889] text-[#061418] font-serif font-bold text-sm border-2 border-[#fff8ec]">
+                        {CASTLE_SECTIONS.C.kanji}
+                      </span>
+                      <span className="font-display text-xs sm:text-sm uppercase tracking-[0.12em] text-[#e6fff7]">
+                        {activeStop.tagLabel || 'LOTUS TEMPLE // CASE STUDY'}
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 bg-[#f06834] text-[#fff8ec] border border-[#fff8ec] font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em]">
+                      Q{String(activeStop.questionNumber).padStart(2, '0')} / {TOTAL_QUESTIONS}
+                    </span>
+                  </div>
+
+                  {/* Case Study Body + High-Contrast Parchment Sketchpad Inset */}
+                  <div
+                    ref={panelScrollRef}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-7 sm:py-5 space-y-3.5"
+                  >
+                    <TrialSchematicStrip variant={activeStop.cardVariant} />
+
+                    <div>
+                      <label
+                        htmlFor={`q-${activeStop.id}`}
+                        className="block font-display text-base sm:text-xl leading-snug text-[#fffaf0]"
+                      >
+                        <span className="text-[#7ce6c8] mr-2">CASE {activeStop.localIndex + 1}:</span>
+                        {activeStop.prompt}
+                      </label>
+                      {activeStop.helper && (
+                        <p className="font-mono-tech text-[11px] sm:text-xs leading-relaxed text-[#a6ddff] mt-1.5">
+                          {activeStop.helper}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Bright Washi Drafting Pad Inset pinned onto Doma's Lotus Temple Board */}
+                    <div className="pt-1">
+                      <div className="flex items-center justify-between mb-1.5 font-mono-tech text-[10px] uppercase tracking-[0.16em]">
+                        <span className="text-[#7ce6c8] font-bold">YOUR ARCHITECTURE NOTES</span>
+                        <span className="text-[#a6ddff]/85">
+                          {activeWordCount} {activeWordCount === 1 ? 'WORD' : 'WORDS'}
+                        </span>
+                      </div>
+                      <textarea
+                        id={`q-${activeStop.id}`}
+                        rows={4}
+                        value={activeAnswerStr}
+                        onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                        placeholder={activeStop.placeholder}
+                        className="castle-input-lotus resize-y min-h-[124px] max-h-[240px]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Pinned Lotus Temple Footer */}
+                  <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#051014] border-t-2 border-[#7ce6c8]/40 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
+                    <span className={activeAnswered ? 'text-[#7ce6c8] font-bold' : 'text-[#a6ddff]/65'}>
+                      {activeAnswered ? '✿ CASE SOLVED' : '○ AWAITING DESIGN'}
+                    </span>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index - 1)}
+                        className="px-3 py-1.5 bg-[#0d262e] hover:bg-[#173b46] text-[#e6fff7] border-2 border-[#7ce6c8]/60 font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        ← PREV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index + 1)}
+                        className="px-4 py-1.5 bg-[#f06834] hover:bg-[#ff7f4d] text-[#fff8ec] border-2 border-[#fff8ec] shadow-[3px_3px_0px_#38c49e] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        {activeStop.localIndex === activeStop.localCount - 1
+                          ? 'ASCEND TO WING IV →'
+                          : 'NEXT CASE →'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  5. WING IV (SECTION D, Q16–Q21) — GOLD-LEAF BYOBU & SAKURA FOLIO
+                 ================================================================= */}
+              {activeStop.kind === 'question' && activeStop.sectionId === 'D' && (
+                <div className="relative bg-[#1b1214] text-[#fbf1dc] border-[3px] border-[#e8c26b] flex flex-col max-h-[78dvh] sm:max-h-[84dvh] overflow-hidden">
+                  {/* Decorative Gold Seigaiha Wave Top Crest */}
+                  <div className="shrink-0 bg-[#130c0e] border-b-2 border-[#e8c26b]/55">
+                    <div className="px-5 pt-3 pb-1.5 sm:px-7 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-7 h-7 flex items-center justify-center bg-[#e8c26b] text-[#1b1214] font-serif font-bold text-sm border-2 border-[#fbf1dc]">
+                          {CASTLE_SECTIONS.D.kanji}
+                        </span>
+                        <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-[#edb8c4]">
+                          {activeStop.tagLabel || 'WING IV // BYOBU FOLIO'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em]">
+                        {activeStop.optionalTag ? (
+                          <span className="px-2 py-0.5 bg-[#edb8c4]/20 border border-[#edb8c4] text-[#edb8c4]">
+                            OPTIONAL
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 bg-[#e8c26b]/18 border border-[#e8c26b] text-[#e8c26b]">
+                            REQUIRED
+                          </span>
+                        )}
+                        <span className="text-[#fbf1dc]">
+                          {String(activeStop.questionNumber).padStart(2, '0')} / {TOTAL_QUESTIONS}
+                        </span>
+                      </div>
+                    </div>
+                    <SeigaihaBandSVG />
+                  </div>
+
+                  {/* Folding Byobu Folio Body */}
+                  <div
+                    ref={panelScrollRef}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6"
+                  >
+                    <div className="border-l-4 border-[#edb8c4] pl-4 mb-4">
+                      <span className="block font-mono-tech text-[10px] font-bold uppercase tracking-[0.2em] text-[#e8c26b] mb-1">
+                        REFLECTION {activeStop.localIndex + 1} OF {activeStop.localCount}
+                      </span>
+                      <label
+                        htmlFor={`q-${activeStop.id}`}
+                        className="block font-display text-lg sm:text-2xl leading-snug text-[#fff8ec]"
+                      >
+                        {activeStop.prompt}
+                      </label>
+                    </div>
+
+                    {activeStop.inputType === 'textarea' ? (
+                      <textarea
+                        id={`q-${activeStop.id}`}
+                        rows={4}
+                        value={activeAnswerStr}
+                        onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                        placeholder={activeStop.placeholder}
+                        className="castle-input-folio resize-y min-h-[120px] max-h-[240px]"
+                      />
+                    ) : (
+                      <input
+                        id={`q-${activeStop.id}`}
+                        type={activeStop.inputType || 'text'}
+                        value={activeAnswerStr}
+                        onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.preventDefault();
+                        }}
+                        placeholder={activeStop.placeholder}
+                        className="castle-input-folio"
+                      />
+                    )}
+                  </div>
+
+                  {/* Pinned Byobu Footer */}
+                  <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#130c0e] border-t-2 border-[#e8c26b]/45 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
+                    <span className={activeAnswered ? 'text-[#edb8c4] font-bold' : 'text-[#fbf1dc]/55'}>
+                      {activeAnswered ? '✿ INSCRIBED' : '○ OPEN PAGE'}
+                    </span>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index - 1)}
+                        className="px-3 py-1.5 bg-[#261a1d] hover:bg-[#382529] text-[#fbf1dc] border-2 border-[#e8c26b]/55 font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        ← PREV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToStop(activeStop.index + 1)}
+                        className="px-4 py-1.5 bg-[#edb8c4] hover:bg-[#f6ccd6] text-[#1b1214] border-2 border-[#fbf1dc] shadow-[3px_3px_0px_#e8c26b] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                      >
+                        {activeStop.index === CASTLE_STOPS.length - 2
+                          ? 'ENTER COMPASS ARENA →'
+                          : 'NEXT →'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  6. FINAL CHAMBER — AKAZA'S COMPASS ARENA & DOSSIER DISPATCH (IMAGE 2!)
+                 ================================================================= */}
+              {activeStop.kind === 'submit' && (
+                <div className="relative bg-[#fbf1dc] text-[#1a1418] border-[3px] border-[#101828] flex flex-col max-h-[80dvh] sm:max-h-[85dvh] overflow-hidden">
+                  {/* Fire-Above / Ice-Compass-Below Split Masthead */}
+                  <div className="relative shrink-0 px-5 py-3.5 sm:px-7 bg-gradient-to-r from-[#2c120a] via-[#131929] to-[#0a1e36] text-[#fbf1dc] border-b-[3px] border-[#52b8f5] flex items-center justify-between gap-3 overflow-hidden">
+                    <AkazaCompassSVG />
+                    <div className="relative z-10 flex items-center gap-2.5">
+                      <span className="w-8 h-8 flex items-center justify-center bg-[#2e8fd6] text-[#fff8ec] font-serif font-bold text-base border-2 border-[#fff8ec] shadow-[2px_2px_0px_#f4943a]">
+                        {submittedAt ? '済' : '羅'}
+                      </span>
+                      <div>
+                        <span className="block font-mono-tech text-[9.5px] font-bold tracking-[0.18em] text-[#72c8ff] uppercase">
+                          FINAL CHAMBER // AKAZA&apos;S COMPASS ARENA
+                        </span>
+                        <span className="block font-display text-sm sm:text-base uppercase text-[#fff7e6]">
+                          {submittedAt ? 'DISPATCH SEALED' : 'FINAL DOSSIER REVIEW'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="relative z-10 px-2.5 py-1 bg-[#f4943a] text-[#140a08] font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em] border-2 border-[#fff7e6]">
+                      {answeredCount}/{TOTAL_QUESTIONS}
+                    </span>
+                  </div>
+
+                  <div
+                    ref={panelScrollRef}
+                    className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6 pattern-washi-lines"
+                  >
+                    {submittedAt ? (
+                      <div className="text-center py-2">
+                        <div className="inline-flex items-center justify-center mb-4">
+                          <span className="castle-hanko-ink w-16 h-16 text-3xl rotate-[-4deg]">
+                            済
+                          </span>
+                        </div>
+                        <p className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.2em] text-[#c93828] mb-1">
+                          APPLICATION SEALED // ANIME REALM TECH TEAM
+                        </p>
+                        <h2 className="font-display text-2xl sm:text-4xl uppercase text-[#211613] mb-3">
+                          DISPATCHED INTO THE CASTLE
+                        </h2>
+                        <p className="font-mono-tech text-xs sm:text-sm text-[#4a342b] max-w-lg mx-auto leading-relaxed mb-6">
+                          Thank you
+                          {typeof answers.fullName === 'string' && answers.fullName.trim()
+                            ? `, ${answers.fullName.trim()}`
+                            : ''}
+                          ! Your technical recruitment dossier ({answeredCount}/{TOTAL_QUESTIONS}{' '}
+                          answered) has been recorded. We&apos;ll reach out via email soon.
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleCopySummary}
+                            className="px-4 py-2.5 bg-[#fff9ec] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer"
+                          >
+                            {copiedReceipt ? 'COPIED JSON ✓' : 'COPY RECEIPT JSON'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSubmittedAt(null)}
+                            className="px-4 py-2.5 bg-transparent hover:bg-[#edb8c4]/45 text-[#211613] border-2 border-[#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer"
+                          >
+                            EDIT ANSWERS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onExitCastle}
+                            className="px-5 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[4px_4px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] cursor-pointer"
+                          >
+                            ASCEND TO SAKURA STREET ↑
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <h2 className="font-display text-2xl sm:text-3xl uppercase leading-tight text-[#211613] mb-1.5">
+                          STAMP &amp; SUBMIT YOUR DOSSIER
+                        </h2>
+                        <p className="font-mono-tech text-xs text-[#593f34] leading-relaxed mb-4">
+                          Inspect all four Castle Wings below. Click any wing stamp to revisit it, or seal your application when ready.
+                        </p>
+
+                        {/* 4-Wing Stamp Breakdown Grid */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+                          {wingStats.map((w) => {
+                            const wingReady = w.reqMissing === 0;
+                            return (
+                              <button
+                                key={w.secId}
+                                type="button"
+                                onClick={() => onJumpToStop(w.firstStopIndex)}
+                                className="text-left p-2.5 bg-[#fff9ec] hover:bg-[#f5e4c4] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span
+                                    className="w-6 h-6 flex items-center justify-center font-serif font-bold text-xs text-[#fff7e6] border border-[#211613]"
+                                    style={{ backgroundColor: w.meta.accentHex }}
+                                  >
+                                    {w.meta.kanji}
+                                  </span>
+                                  <span
+                                    className={`font-mono-tech text-[9px] font-bold px-1.5 py-0.5 border ${
+                                      wingReady
+                                        ? 'bg-[#211613] text-[#f4b459] border-[#211613]'
+                                        : 'bg-[#c93828]/15 text-[#c93828] border-[#c93828]'
+                                    }`}
+                                  >
+                                    {wingReady ? 'OK ✓' : `-${w.reqMissing}`}
+                                  </span>
+                                </div>
+                                <span className="block font-display text-xs uppercase text-[#211613] leading-tight">
+                                  {w.meta.shortTitle}
+                                </span>
+                                <span className="block font-mono-tech text-[10px] text-[#6c4f41] mt-0.5">
+                                  {w.answered}/{w.total} filled
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Overall Completion Meter + Missing Required Jump Chips */}
+                        <div className="bg-[#fff9ec] border-2 border-[#211613] p-3.5 mb-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-xs mb-2">
+                            <span>
+                              REQUIRED:{' '}
+                              <strong className={missingRequired.length === 0 ? 'text-[#2b6b3e]' : 'text-[#c93828]'}>
+                                {requiredAnswered} / {requiredTotal}
+                              </strong>
+                            </span>
+                            <span className="text-[#5e4438]">
+                              TOTAL: <strong>{answeredCount} / {TOTAL_QUESTIONS}</strong>
+                            </span>
+                          </div>
+                          <div className="w-full h-3 bg-[#e6d5b5] border-2 border-[#211613] overflow-hidden">
+                            <div
+                              className="h-full bg-[#c93828] transition-all duration-300"
+                              style={{ width: `${Math.round((answeredCount / TOTAL_QUESTIONS) * 100)}%` }}
+                            />
+                          </div>
+
+                          {missingRequired.length > 0 && (
+                            <div className="mt-3 pt-2.5 border-t border-dashed border-[#211613]/25">
+                              <p
+                                className={`font-mono-tech text-[10.5px] uppercase tracking-[0.08em] mb-2 ${
+                                  showMissingAlert ? 'text-[#c93828] font-bold' : 'text-[#5e4438]'
+                                }`}
+                              >
+                                {showMissingAlert
+                                  ? 'Complete these required stops before sealing (click any to fly there):'
+                                  : 'Pending required stops (click to jump):'}
+                              </p>
+                              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+                                {missingRequired.map((ms) => (
+                                  <button
+                                    key={ms.id}
+                                    type="button"
+                                    onClick={() => onJumpToStop(ms.index)}
+                                    className="px-2 py-1 bg-[#fbf1dc] hover:bg-[#c93828] hover:text-[#fff8eb] text-[#211613] border border-[#211613] font-mono-tech text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors"
+                                  >
+                                    Q{String(ms.questionNumber).padStart(2, '0')} · {ms.sectionId}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {submitError && (
+                          <p className="mb-4 font-mono-tech text-xs text-[#fff8eb] bg-[#c93828] border-2 border-[#211613] px-3 py-2">
+                            {submitError}
+                          </p>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => onJumpToStop(activeStop.index - 1)}
+                            className="px-4 py-3 bg-[#fff9ec] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer"
+                          >
+                            ← PREV
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={handleSubmit}
+                            className="flex-1 px-6 py-3 bg-[#c93828] hover:bg-[#e0462e] disabled:opacity-60 text-[#fff8eb] border-[3px] border-[#211613] shadow-[5px_5px_0px_#211613] font-display text-base sm:text-lg uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer"
+                          >
+                            {submitting ? 'SEALING DOSSIER...' : 'STAMP & SUBMIT APPLICATION →'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export default memo(InfinityCastleForm);

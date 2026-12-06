@@ -1,63 +1,82 @@
-// Auto-exported 3D Manga Sakura Street Three.js Engine
-// Camera-locked 45-degree screen-space halftones, Riso (Day) + Night themes, responsive framing
-export function initSakuraScene(THREE, canvas, callbacks = {}) {
-      const { onProgress, onApplyClick } = callbacks;
-      let isDisposed = false;
-      let rafId = 0;
+// 3D Warm Cozy Japanese Street Three.js Engine
+// Camera-locked 45-degree screen-space halftones, fine newspaper line art,
+// Warm Sunlit Newsprint (Day) + Cozy Lantern Evening (Night) themes,
+// Stripped low-poly Toyota Corolla AE86, Fumikiri Railway Crossing + Yellow Commuter Train,
+// Kyoto Machiya townhouses with bamboo sudare blinds & arching Sakura canopy,
+// + Underground Infinity Castle Questionnaire Realm
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  detectPerfTier,
+  createFpsWatchdog,
+  mergeStaticGroup,
+  disposeSceneTree
+} from './scenePerf';
 
-      // 1. THEME PALETTES: RISO (DAY) & NIGHT
+const CASTLE_FOG_HEX = 0x14080a;
+const CASTLE_BG_HEX = 0x100608;
+
+export function initSakuraScene(THREE, canvas, callbacks = {}) {
+      const { onProgress, onOverworldThresholds, onApplyClick, onModeChange, onCastleFrame } = callbacks;
+      const isDisposedRef = { current: false };
+      let rafId = 0;
+      const perfTier = detectPerfTier();
+
+      // 1. THEME PALETTES: WARM NEWSPRINT RISO (DAY) & COZY LANTERN EVENING (NIGHT)
       const THEMES = {
         day: {
           name: 'day',
           isNight: false,
-          skyTop: new THREE.Color(0xe9d6ba),
-          skyBottom: new THREE.Color(0xf6efe2),
-          skyDot: new THREE.Color(0xb89c78),
-          fogHex: 0xf4ebdc,
-          inkHex: 0x1b2248,
-          inkColor: new THREE.Color(0x1b2248),
-          ambientTint: new THREE.Color(1.02, 0.98, 0.92),
-          shadowTint: new THREE.Color(0x1b2248),
-          sunDir: new THREE.Vector3(0.45, 0.85, 0.42).normalize(),
-          roadBase: new THREE.Color(0xe6dbc8),
-          roadLineHex: 0xfffbf2,
-          roadDashHex: 0xfbf4e6,
-          curbHex: 0xf2e8d7,
-          groundHex: 0xf3eadb,
-          sakuraHighlight: new THREE.Color(0xffd0e8),
-          sakuraMid: new THREE.Color(0xf592c6),
-          sakuraShadow: new THREE.Color(0xd45b9d),
-          sakuraEdgeHex: 0x3b1b42,
-          airPetalHex: 0xffa8db,
-          fallenPetalHexes: [0xffd0e8, 0xf592c6, 0xd45b9d],
-          lampLensOffHex: 0xe3dac9,
-          lampLensOnHex: 0xffe49e,
-          catEyeHex: 0x1b2248
+          skyTop: new THREE.Color(0xecd4b3),
+          skyBottom: new THREE.Color(0xfdf3df),
+          skyDot: new THREE.Color(0xd2ad85),
+          sunGlow: new THREE.Color(0xfff4d6),
+          fogHex: 0xf8ebd3,
+          inkHex: 0x2c221d,
+          inkColor: new THREE.Color(0x2c221d),
+          ambientTint: new THREE.Color(1.02, 0.96, 0.87),
+          shadowTint: new THREE.Color(0x4e3b31),
+          sunDir: new THREE.Vector3(0.46, 0.74, 0.48).normalize(),
+          roadBase: new THREE.Color(0xe8dac4),
+          roadLineHex: 0xfef8ec,
+          roadDashHex: 0xf9f0df,
+          curbHex: 0xefe2cc,
+          groundHex: 0xf4e8d3,
+          sakuraHighlight: new THREE.Color(0xfff0f2),
+          sakuraMid: new THREE.Color(0xf4c8d1),
+          sakuraShadow: new THREE.Color(0xd492a2),
+          sakuraEdgeHex: 0x573a40,
+          airPetalHex: 0xf5c6d0,
+          fallenPetalHexes: [0xfde2e7, 0xefb7c4, 0xd88fa2],
+          lampLensOffHex: 0xf2e4c8,
+          lampLensOnHex: 0xffdf96,
+          catEyeHex: 0x2c221d
         },
         night: {
           name: 'night',
           isNight: true,
-          skyTop: new THREE.Color(0x090d1e),
-          skyBottom: new THREE.Color(0x192342),
-          skyDot: new THREE.Color(0x283663),
-          fogHex: 0x141c38,
-          inkHex: 0x060812,
-          inkColor: new THREE.Color(0x060812),
-          ambientTint: new THREE.Color(0.32, 0.39, 0.58),
-          shadowTint: new THREE.Color(0x070a18),
+          skyTop: new THREE.Color(0x0b0f22),
+          skyBottom: new THREE.Color(0x232645),
+          skyDot: new THREE.Color(0x333966),
+          sunGlow: new THREE.Color(0x3a325c),
+          fogHex: 0x191d38,
+          inkHex: 0x090814,
+          inkColor: new THREE.Color(0x090814),
+          ambientTint: new THREE.Color(0.38, 0.40, 0.56),
+          shadowTint: new THREE.Color(0x0a0a1a),
           sunDir: new THREE.Vector3(0.28, 0.78, -0.56).normalize(),
-          roadBase: new THREE.Color(0x212842),
-          roadLineHex: 0x8996ba,
-          roadDashHex: 0x7683a8,
-          curbHex: 0x2c3452,
-          groundHex: 0x181f36,
-          sakuraHighlight: new THREE.Color(0xdfa7cf),
-          sakuraMid: new THREE.Color(0xa66fa3),
-          sakuraShadow: new THREE.Color(0x523466),
-          sakuraEdgeHex: 0x150d26,
-          airPetalHex: 0xe8b5df,
-          fallenPetalHexes: [0xc48fb8, 0x996494, 0x6b4375],
-          lampLensOffHex: 0xe3dac9,
+          roadBase: new THREE.Color(0x23263f),
+          roadLineHex: 0x9aa2c4,
+          roadDashHex: 0x828cb0,
+          curbHex: 0x2f3350,
+          groundHex: 0x1a1e35,
+          sakuraHighlight: new THREE.Color(0xf0b8d8),
+          sakuraMid: new THREE.Color(0xb87ba8),
+          sakuraShadow: new THREE.Color(0x5c3a68),
+          sakuraEdgeHex: 0x1c1028,
+          airPetalHex: 0xf2bfe2,
+          fallenPetalHexes: [0xcf94be, 0xa16a98, 0x704675],
+          lampLensOffHex: 0xede0c8,
           lampLensOnHex: 0xffe49e,
           catEyeHex: 0xffe082
         }
@@ -71,7 +90,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uAmbientTint: { value: THEMES.day.ambientTint.clone() },
         uShadowTint: { value: THEMES.day.shadowTint.clone() },
         uFogColor: { value: new THREE.Color(THEMES.day.fogHex) },
-        uFogDensity: { value: 0.0128 },
+        uFogDensity: { value: 0.0112 },
+        uFogDensitySq: { value: 0.0112 * 0.0112 },
         uNightFactor: { value: 0.0 },
         uTime: { value: 0.0 }
       };
@@ -79,28 +99,39 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       // 2. RENDERER (ZERO SHADOW MAPS), SCENE & FIXED-ROTATION CAMERA
       const renderer = new THREE.WebGLRenderer({
         canvas,
-        antialias: true,
+        antialias: perfTier.antialias,
         powerPreference: 'high-performance'
       });
       renderer.shadowMap.enabled = false;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      const initialDpr = Math.min(window.devicePixelRatio || 1, perfTier.maxDpr);
+      const initW = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+      const initH = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
+      renderer.setPixelRatio(initialDpr);
+      renderer.setSize(initW, initH, false);
+      const fpsWatchdog = createFpsWatchdog(renderer, initialDpr, null, perfTier.minDpr);
+      const gpuMaxAniso = renderer.capabilities.getMaxAnisotropy();
+      const maxAniso = Math.min(gpuMaxAniso, perfTier.maxAnisotropy);
+      const textAniso = Math.min(gpuMaxAniso, Math.max(maxAniso, 8));
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(THEMES.day.fogHex);
       scene.fog = new THREE.FogExp2(THEMES.day.fogHex, sharedUniforms.uFogDensity.value);
 
-      const camera = new THREE.PerspectiveCamera(46, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 220);
+      const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.1, 270);
+      let baseFov = 46;
       const CAM_Z_START = 56.0;
-      const CAM_Z_END = -43.5;
-      camera.position.set(0, 2.75, CAM_Z_START);
-      camera.rotation.set(-0.025, 0, 0);
+      const CAM_Z_END = -39.8;
+      const CAM_EYE_Y = 1.68;
+      const CAM_PITCH = 0.020;
+      camera.position.set(0, CAM_EYE_Y, CAM_Z_START);
+      camera.rotation.set(CAM_PITCH, 0, 0);
 
-      // 3. SKY DOME, TWINKLING STARS & STYLIZED MANGA MOON (CAMERA-LOCKED HALFTONES)
+      // 3. WARM SUNLIT SKY DOME, TWINKLING STARS & MANGA MOON (CAMERA-LOCKED HALFTONES)
       const skyUniforms = {
         uSkyTop: { value: THEMES.day.skyTop.clone() },
         uSkyBottom: { value: THEMES.day.skyBottom.clone() },
         uSkyDot: { value: THEMES.day.skyDot.clone() },
+        uSunGlow: { value: THEMES.day.sunGlow.clone() },
         uNightFactor: sharedUniforms.uNightFactor
       };
 
@@ -117,6 +148,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uniform vec3 uSkyTop;
           uniform vec3 uSkyBottom;
           uniform vec3 uSkyDot;
+          uniform vec3 uSunGlow;
           uniform float uNightFactor;
           varying vec3 vDir;
 
@@ -124,17 +156,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float h = clamp(vDir.y * 1.45 + 0.08, 0.0, 1.0);
             vec3 col = mix(uSkyBottom, uSkyTop, pow(h, 0.72));
 
-            // Camera-locked 45-degree screen-space halftone band in upper sky
-            vec2 sc = gl_FragCoord.xy / 6.2;
+            // Warm golden afternoon sun glow low down the street horizon (Day)
+            vec3 sunVec = normalize(vec3(0.24, 0.34, -0.91));
+            float sunAmt = pow(max(dot(normalize(vDir), sunVec), 0.0), 7.5);
+            col = mix(col, uSunGlow, sunAmt * mix(0.55, 0.16, uNightFactor));
+
+            // Camera-locked 45-degree screen-space newspaper halftone band in upper sky
+            vec2 sc = gl_FragCoord.xy / 6.0;
             float c45 = 0.70710678;
             vec2 rot = vec2(sc.x * c45 - sc.y * c45, sc.x * c45 + sc.y * c45);
             float dist = length(fract(rot) - 0.5);
 
-            float bandAmt = smoothstep(0.18, 0.85, h);
-            float dotRadius = bandAmt * mix(0.24, 0.34, uNightFactor);
+            float bandAmt = smoothstep(0.16, 0.85, h);
+            float dotRadius = bandAmt * mix(0.25, 0.34, uNightFactor);
             float dotMask = step(dist, dotRadius);
 
-            col = mix(col, uSkyDot, dotMask * mix(0.16, 0.28, uNightFactor));
+            col = mix(col, uSkyDot, dotMask * mix(0.18, 0.28, uNightFactor));
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -196,7 +233,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float d = length(gl_PointCoord - vec2(0.5));
             if (d > 0.5) discard;
             float core = 1.0 - smoothstep(0.08, 0.5, d);
-            gl_FragColor = vec4(1.0, 0.97, 0.88, core * vAlpha);
+            gl_FragColor = vec4(1.0, 0.96, 0.85, core * vAlpha);
           }
         `,
         transparent: true,
@@ -212,7 +249,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       // Stylized Manga Moon + Halftone Halo (Night only)
       const moonGroup = new THREE.Group();
-      moonGroup.position.set(6.8, 17.5, -78.0);
+      moonGroup.position.set(6.8, 13.5, -78.0);
       moonGroup.visible = false;
 
       const moonHaloMat = new THREE.ShaderMaterial({
@@ -231,8 +268,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             if (r > 1.0) discard;
 
             float softGlow = pow(1.0 - r, 2.4) * 0.46;
-            float ring1 = smoothstep(0.055, 0.0, abs(r - 0.52)) * 0.14;
-            float ring2 = smoothstep(0.045, 0.0, abs(r - 0.78)) * 0.09;
 
             vec2 sc = gl_FragCoord.xy / 5.4;
             float c45 = 0.70710678;
@@ -240,8 +275,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float d = length(fract(rot) - 0.5);
             float dotMod = mix(0.68, 1.0, step(d, (1.0 - r) * 0.48));
 
-            float alpha = (softGlow + ring1 + ring2) * dotMod;
-            gl_FragColor = vec4(0.86, 0.91, 1.0, alpha);
+            float alpha = softGlow * dotMod;
+            gl_FragColor = vec4(0.95, 0.91, 0.80, alpha);
           }
         `,
         transparent: true,
@@ -281,12 +316,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float d = length(fract(rot) - 0.5);
 
             float craterDot = step(d, maria * 0.38);
-            vec3 moonBright = vec3(1.0, 0.973, 0.882);
-            vec3 moonMaria  = vec3(0.82, 0.80, 0.74);
+            vec3 moonBright = vec3(1.0, 0.96, 0.84);
+            vec3 moonMaria  = vec3(0.84, 0.79, 0.70);
 
             vec3 col = mix(moonBright, moonMaria, craterDot * 0.58 + maria * 0.14);
             float edge = smoothstep(0.95, 1.0, r);
-            col = mix(col, vec3(0.92, 0.95, 1.0), edge * 0.4);
+            col = mix(col, vec3(0.96, 0.93, 0.85), edge * 0.4);
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -338,7 +373,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform vec3 uShadowTint;
         uniform vec3 uLightDir;
         uniform vec3 uFogColor;
-        uniform float uFogDensity;
+        uniform float uFogDensitySq;
         uniform float uNightFactor;
         uniform float uHatchMode;
         uniform float uHatchScale;
@@ -357,42 +392,56 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
           vec3 litBase = uBaseColor * uAmbientTint;
           float shadowAmt = smoothstep(0.76, 0.16, light);
-          float dotMask = screenHalftone(uDotScale, shadowAmt * 0.52);
+          float dotMask = screenHalftone(uDotScale, shadowAmt * 0.50);
 
-          vec3 darkTone = mix(litBase, uShadowTint, mix(0.76, 0.86, uNightFactor));
-          vec3 col = mix(litBase, darkTone, dotMask * 0.80);
+          vec3 darkTone = mix(litBase, uShadowTint, mix(0.72, 0.84, uNightFactor));
+          vec3 col = mix(litBase, darkTone, dotMask * 0.78);
 
           if (light < 0.26) {
-            col = mix(col, uShadowTint, mix(0.40, 0.56, uNightFactor));
+            col = mix(col, uShadowTint, mix(0.36, 0.54, uNightFactor));
           }
 
           if (uHatchMode > 0.5 && uHatchMode < 1.5) {
             float vLine = abs(fract(vUv.x * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.44);
+            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40);
           } else if (uHatchMode >= 1.5 && uHatchMode < 2.5) {
             float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.54);
-          } else if (uHatchMode >= 2.5) {
+            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48);
+          } else if (uHatchMode >= 2.5 && uHatchMode < 3.5) {
+            // Bamboo sudare / fine horizontal reed weave
             float sLine = abs(fract(vUv.y * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.11, 0.04, sLine) * 0.66);
+            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52);
+          } else if (uHatchMode >= 3.5) {
+            // Kyoto stone block / mortar courses
+            float row = floor(vUv.y * uHatchScale);
+            float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
+            float vLine = abs(fract(vUv.x * (uHatchScale * 0.48) + mod(row, 2.0) * 0.5) - 0.5);
+            float mortar = max(smoothstep(0.07, 0.025, hLine), smoothstep(0.055, 0.02, vLine));
+            col = mix(col, uInkColor, mortar * 0.34);
           }
 
+          // Warm golden sunlit bounce in Day / warm lantern rim in Night
           if (uNightFactor > 0.5) {
             float upRim = smoothstep(0.35, 0.95, N.y);
-            col += vec3(0.07, 0.10, 0.18) * upRim * uNightFactor;
+            col += vec3(0.09, 0.08, 0.14) * upRim * uNightFactor;
+          } else {
+            float warmRim = smoothstep(0.35, 0.95, NdotL);
+            col += vec3(0.04, 0.024, 0.008) * warmRim;
           }
 
-          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+          float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
           gl_FragColor = vec4(col, 1.0);
         }
       `;
 
+      // Warm cozy Japanese lane shader (subtle stone-paver / fine newsprint grain + gutter edges)
       const roadFrag = `
         uniform vec3 uRoadBase;
         uniform vec3 uInkColor;
         uniform vec3 uFogColor;
-        uniform float uFogDensity;
+        uniform float uFogDensitySq;
+        uniform float uNightFactor;
 
         varying vec2 vUv;
         varying float vFogDepth;
@@ -400,11 +449,80 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ${halftoneGLSL}
 
         void main() {
-          float microDot = screenHalftone(6.0, 0.18);
-          float edgeShade = smoothstep(0.36, 0.50, abs(vUv.x - 0.5));
-          vec3 col = mix(uRoadBase, mix(uRoadBase, uInkColor, 0.22), microDot * 0.16 + edgeShade * 0.12);
+          float microDot = screenHalftone(5.8, 0.17);
+          float edgeShade = smoothstep(0.35, 0.50, abs(vUv.x - 0.5));
 
-          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+          // Subtle transverse stone paver rhythm like Kyoto/Tokyo cozy lanes
+          float paverRow = floor(vUv.y * 155.0);
+          float paverH = abs(fract(vUv.y * 155.0) - 0.5);
+          float paverV = abs(fract(vUv.x * 16.0 + mod(paverRow, 2.0) * 0.5) - 0.5);
+          float joint = max(smoothstep(0.045, 0.012, paverH) * 0.12, smoothstep(0.038, 0.010, paverV) * 0.06);
+          float distFade = 1.0 - smoothstep(14.0, 48.0, vFogDepth);
+
+          vec3 shadeCol = mix(uRoadBase, uInkColor, 0.24);
+          vec3 col = mix(uRoadBase, shadeCol, microDot * 0.15 + edgeShade * 0.14 + joint * distFade);
+
+          // Warm golden ambient sheen along road center in day
+          float centerWarm = (1.0 - abs(vUv.x - 0.5) * 2.0);
+          col += vec3(0.032, 0.020, 0.006) * centerWarm * (1.0 - uNightFactor);
+
+          float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      // Glossy manga halftone car shader (for the Toyota Corolla AE86 & vehicles!)
+      const vehicleFrag = `
+        uniform vec3 uBaseColor;
+        uniform vec3 uInkColor;
+        uniform vec3 uAmbientTint;
+        uniform vec3 uShadowTint;
+        uniform vec3 uLightDir;
+        uniform vec3 uFogColor;
+        uniform float uFogDensitySq;
+        uniform float uNightFactor;
+        uniform float uSpecStrength;
+        uniform float uDotScale;
+
+        varying vec3 vWorldNormal;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
+        varying float vFogDepth;
+
+        ${halftoneGLSL}
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 L = normalize(uLightDir);
+          float NdotL = dot(N, L);
+          float light = clamp(NdotL * 0.54 + 0.52, 0.0, 1.0);
+
+          vec3 litBase = uBaseColor * mix(uAmbientTint, vec3(0.68, 0.72, 0.88), uNightFactor * 0.45);
+          float shadowAmt = smoothstep(0.70, 0.15, light);
+          float dotMask = screenHalftone(uDotScale, shadowAmt * 0.52);
+          vec3 darkTone = mix(litBase, uShadowTint, mix(0.66, 0.82, uNightFactor));
+          vec3 col = mix(litBase, darkTone, dotMask * 0.82);
+
+          if (light < 0.25) {
+            col = mix(col, uShadowTint, mix(0.32, 0.48, uNightFactor));
+          }
+
+          // Crisp anime/manga cel specular highlight streak on painted body & glass
+          vec3 Vn = normalize(vViewNormal);
+          vec3 Vd = normalize(vViewDir);
+          vec3 H = normalize(L + Vd);
+          float spec = pow(max(dot(N, H), 0.0), 22.0);
+          float specStep = smoothstep(0.42, 0.50, spec) * uSpecStrength;
+          vec3 specCol = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.88, 0.68), uNightFactor);
+          col = mix(col, specCol, specStep * 0.55);
+
+          // Crisp comic ink silhouette rim
+          float ndotv = clamp(dot(Vn, Vd), 0.0, 1.0);
+          float rim = 1.0 - smoothstep(0.16, 0.28, ndotv);
+          col = mix(col, uInkColor, rim * mix(0.55, 0.35, uNightFactor));
+
+          float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
           gl_FragColor = vec4(col, 1.0);
         }
@@ -417,7 +535,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform vec3 uInkColor;
         uniform vec3 uLightDir;
         uniform vec3 uFogColor;
-        uniform float uFogDensity;
+        uniform float uFogDensitySq;
         uniform float uNightFactor;
 
         varying vec3 vWorldNormal;
@@ -430,29 +548,29 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, normalize(uLightDir));
-          float light = clamp(NdotL * 0.55 + 0.50, 0.0, 1.0);
+          float light = clamp(NdotL * 0.55 + 0.52, 0.0, 1.0);
 
           vec3 col;
-          if (light > 0.64) {
+          if (light > 0.62) {
             col = uHighlightColor;
-          } else if (light > 0.36) {
-            float midDot = screenHalftone(5.2, 0.25);
-            col = mix(uMidColor, uShadowColor, midDot * 0.48);
+          } else if (light > 0.34) {
+            float midDot = screenHalftone(5.0, 0.25);
+            col = mix(uMidColor, uShadowColor, midDot * 0.46);
           } else {
-            float shDot = screenHalftone(5.2, 0.38);
-            vec3 darkRose = mix(uShadowColor, uInkColor, 0.44);
-            col = mix(uShadowColor, darkRose, shDot * 0.78);
+            float shDot = screenHalftone(5.0, 0.38);
+            vec3 darkRose = mix(uShadowColor, uInkColor, 0.40);
+            col = mix(uShadowColor, darkRose, shDot * 0.74);
           }
 
           float ndotv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
-          float rim = 1.0 - smoothstep(0.14, 0.28, ndotv);
+          float rim = 1.0 - smoothstep(0.13, 0.26, ndotv);
           if (uNightFactor > 0.5) {
-            col = mix(col, vec3(0.95, 0.80, 0.96), rim * 0.32);
+            col = mix(col, vec3(0.98, 0.84, 0.94), rim * 0.30);
           } else {
-            col = mix(col, uInkColor, rim * 0.68);
+            col = mix(col, uInkColor, rim * 0.58);
           }
 
-          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+          float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
           gl_FragColor = vec4(col, 1.0);
         }
@@ -471,15 +589,31 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform float uDissolve;
         uniform float uDotSize;
         uniform float uOpacityMult;
+        uniform float uUseSolid;
+        uniform vec3 uSolidColor;
+        uniform vec4 uSolidBounds;
 
         varying vec2 vUv;
 
         void main() {
           if (uDissolve >= 0.995) discard;
-          vec4 tex = texture2D(uMap, vUv);
-          if (tex.a < 0.02) discard;
+          vec3 rgb;
+          float baseAlpha;
+          if (uUseSolid > 0.5) {
+            if (
+              vUv.x < uSolidBounds.x || vUv.x > uSolidBounds.z ||
+              vUv.y < uSolidBounds.y || vUv.y > uSolidBounds.w
+            ) discard;
+            rgb = uSolidColor;
+            baseAlpha = 1.0;
+          } else {
+            vec4 tex = texture2D(uMap, vUv, -0.55);
+            if (tex.a < 0.02) discard;
+            rgb = tex.rgb;
+            baseAlpha = tex.a;
+          }
 
-          float finalAlpha = tex.a * uOpacityMult;
+          float finalAlpha = baseAlpha * uOpacityMult;
 
           if (uDissolve > 0.004) {
             vec2 sc = gl_FragCoord.xy / uDotSize;
@@ -495,7 +629,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             if (finalAlpha < 0.02) discard;
           }
 
-          gl_FragColor = vec4(tex.rgb, finalAlpha);
+          gl_FragColor = vec4(rgb, finalAlpha);
         }
       `;
 
@@ -525,8 +659,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float ditherDot = screenHalftone(5.5, 0.36);
             float dither = mix(0.76, 1.0, ditherDot);
 
-            float alpha = vertFade * edgeSoft * 0.24 * dither;
-            vec3 warmCol = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.94, 0.74), vUv.y);
+            float alpha = vertFade * edgeSoft * 0.25 * dither;
+            vec3 warmCol = mix(vec3(1.0, 0.76, 0.38), vec3(1.0, 0.94, 0.72), vUv.y);
             gl_FragColor = vec4(warmCol, alpha);
           }
         `,
@@ -554,8 +688,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             if (r > 1.0) discard;
             float falloff = pow(1.0 - r, 2.1);
             float dotMod = mix(0.84, 1.0, screenHalftone(5.2, falloff * 0.55));
-            vec3 col = mix(vec3(1.0, 0.74, 0.36), vec3(1.0, 0.92, 0.68), falloff);
-            gl_FragColor = vec4(col, falloff * 0.38 * dotMod);
+            vec3 col = mix(vec3(1.0, 0.72, 0.34), vec3(1.0, 0.92, 0.66), falloff);
+            gl_FragColor = vec4(col, falloff * 0.40 * dotMod);
           }
         `,
         transparent: true,
@@ -595,11 +729,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
       }
 
-      const matWarmWinGlow = makeSoftGlowMat(0xffc966, 0.32);
-      const matLanternGlow = makeSoftGlowMat(0xffae42, 0.52);
-      const matVendingGlow = makeSoftGlowMat(0x9eeeff, 0.38);
+      const matWarmWinGlow = makeSoftGlowMat(0xffc966, 0.34);
+      const matLanternGlow = makeSoftGlowMat(0xffa83e, 0.54);
+      const matRedBeaconGlow = makeSoftGlowMat(0xff4238, 0.64);
+      const matVendingGlow = makeSoftGlowMat(0xffe6b3, 0.34);
 
-      function makeArchMat(baseHex, hatchMode = 0, hatchScale = 18, dotScale = 5.4) {
+      function makeArchMat(baseHex, hatchMode = 0, hatchScale = 18, dotScale = 5.2) {
         return new THREE.ShaderMaterial({
           uniforms: {
             uBaseColor: { value: new THREE.Color(baseHex) },
@@ -608,7 +743,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uShadowTint: sharedUniforms.uShadowTint,
             uLightDir: sharedUniforms.uLightDir,
             uFogColor: sharedUniforms.uFogColor,
-            uFogDensity: sharedUniforms.uFogDensity,
+            uFogDensitySq: sharedUniforms.uFogDensitySq,
             uNightFactor: sharedUniforms.uNightFactor,
             uHatchMode: { value: hatchMode },
             uHatchScale: { value: hatchScale },
@@ -619,17 +754,86 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
       }
 
-      const matPlaster = makeArchMat(0xefece4, 0, 1, 5.4);
-      const matClapboard = makeArchMat(0xe8e4da, 2, 18, 5.2);
-      const matCorrugated = makeArchMat(0xd5d3cc, 1, 22, 5.0);
-      const matCorrugatedDark = makeArchMat(0x9b9994, 1, 24, 4.8);
-      const matShutter = makeArchMat(0xc8c6bf, 3, 24, 5.0);
-      const matRoof = makeArchMat(0x3a3a44, 2, 14, 4.6);
-      const matWood = makeArchMat(0x82776c, 1, 14, 5.0);
-      const matStone = makeArchMat(0xcac6bc, 0, 1, 5.4);
-      const matBark = makeArchMat(0x2a2424, 0, 1, 4.8);
-      const matPole = makeArchMat(0xdedbd2, 0, 1, 5.2);
-      const matMetalArm = makeArchMat(0x7c8088, 0, 1, 5.4);
+      function makeVehicleMat(baseHex, specStrength = 0.5, dotScale = 4.6) {
+        return new THREE.ShaderMaterial({
+          uniforms: {
+            uBaseColor: { value: new THREE.Color(baseHex) },
+            uInkColor: sharedUniforms.uInkColor,
+            uAmbientTint: sharedUniforms.uAmbientTint,
+            uShadowTint: sharedUniforms.uShadowTint,
+            uLightDir: sharedUniforms.uLightDir,
+            uFogColor: sharedUniforms.uFogColor,
+            uFogDensitySq: sharedUniforms.uFogDensitySq,
+            uNightFactor: sharedUniforms.uNightFactor,
+            uSpecStrength: { value: specStrength },
+            uDotScale: { value: dotScale }
+          },
+          vertexShader: commonVert,
+          fragmentShader: vehicleFrag
+        });
+      }
+
+      // Warm Kyoto / Showa Architectural Palette (Newspaper Riso Ink + Halftones)
+      const matPlaster = makeArchMat(0xf7ecda, 0, 1, 5.6);
+      const matPlasterWarm = makeArchMat(0xf2dec0, 0, 1, 5.6);
+      const matClapboard = makeArchMat(0xeddcc4, 2, 18, 5.0);
+      const matCedarWood = makeArchMat(0xad7b54, 1, 16, 4.9);
+      const matDarkWood = makeArchMat(0x694c3b, 1, 18, 4.8);
+      const matBamboo = makeArchMat(0xdcb982, 3, 28, 4.9);
+      const matStoneWall = makeArchMat(0xd6c7b2, 4, 10, 5.1);
+      const matStone = makeArchMat(0xd8cab6, 0, 1, 5.2);
+      const matRoof = makeArchMat(0x4c403c, 2, 15, 4.6);
+      const matTerracottaRoof = makeArchMat(0x9b5a49, 2, 15, 4.7);
+      const matCorrugated = makeArchMat(0xe2d4be, 1, 22, 4.9);
+      const matCorrugatedDark = makeArchMat(0x9a897a, 1, 24, 4.8);
+      const matBark = makeArchMat(0x4c3a32, 0, 1, 4.8);
+      const matPole = makeArchMat(0xe6dac6, 0, 1, 5.2);
+      const matMetalArm = makeArchMat(0x887d76, 0, 1, 5.2);
+      const matShrub = makeArchMat(0x899a6d, 0, 1, 4.8);
+      const matPot = makeArchMat(0xb86f52, 0, 1, 5.0);
+      const matNorenIndigo = makeArchMat(0x46526b, 0, 1, 4.8);
+      const matNorenRed = makeArchMat(0xc46452, 0, 1, 4.8);
+      const matNorenCream = makeArchMat(0xf6ecd8, 0, 1, 5.0);
+      const matRamenInterior = makeArchMat(0x6d5748, 0, 1, 5.0);
+      const matRamenCounter = makeArchMat(0xd4b68c, 1, 14, 5.0);
+      const matCombiniOrange = makeArchMat(0xda8d5c, 0, 1, 5.0);
+      const matCombiniGreen = makeArchMat(0x7c9c82, 0, 1, 5.0);
+      const matCombiniBlue = makeArchMat(0x738fa6, 0, 1, 5.0);
+      const matPokecenterWall = makeArchMat(0xf8efe0, 0, 1, 5.2);
+      const matPokecenterRoof = makeArchMat(0xc96b64, 2, 16, 4.8);
+      const matPokecenterArch = makeArchMat(0xd47d74, 1, 18, 4.8);
+
+      // Train & Crossing Materials (Photo 2 inspired!)
+      const matTrainYellow = makeVehicleMat(0xf3ca4d, 0.42, 4.8);
+      const matTrainRoof = makeArchMat(0xdcd4c8, 0, 1, 5.2);
+      const matTrainDoor = makeVehicleMat(0xd4cfc7, 0.35, 5.2);
+      const matTrainBogie = makeArchMat(0x3a322e, 0, 1, 4.6);
+      const matRailSteel = makeArchMat(0x7d746e, 0, 1, 5.0);
+      const matRailBallast = makeArchMat(0xc4b59f, 0, 1, 4.6);
+      const matWarningYellow = makeArchMat(0xf2c84b, 0, 1, 4.8);
+      const matWarningBlack = makeArchMat(0x2c221d, 0, 1, 4.8);
+      const matSignBlue = makeArchMat(0x4a7ea8, 0, 1, 4.9);
+      const matMirrorOrange = makeArchMat(0xd97343, 0, 1, 4.9);
+
+      // AE86 Vehicle Materials (Panda Trueno White & Charcoal Two-Tone in Newspaper Halftone!)
+      const matAE86Paint = makeVehicleMat(0xf7f1e3, 0.72, 4.6);
+      const matAE86SecondPaint = makeVehicleMat(0x302926, 0.42, 4.6);
+      const matAE86Black = makeVehicleMat(0x3a322e, 0.30, 4.8);
+      const matAE86Windows = makeVehicleMat(0x6f7f91, 0.95, 4.8);
+      const matAE86Tire = makeArchMat(0x322b28, 0, 1, 4.6);
+      const matAE86Rims = makeVehicleMat(0xd6ccbc, 0.65, 4.8);
+      const matAE86Exhaust = makeVehicleMat(0xa89f94, 0.70, 4.8);
+      const matAE86Plate = makeArchMat(0xf4ecd8, 0, 1, 5.0);
+      const matAE86Headlight = new THREE.MeshBasicMaterial({ color: 0xfef5dc });
+      const matAE86Taillight = new THREE.MeshBasicMaterial({ color: 0xc94d42 });
+      const matAE86TurnLight = new THREE.MeshBasicMaterial({ color: 0xe69a3e });
+
+      // Deduplicated shared lantern & street lamp materials
+      const matLanternCream = new THREE.MeshBasicMaterial({ color: 0xf6e6c8 });
+      const matLanternRed = new THREE.MeshBasicMaterial({ color: 0xc95a4c });
+      const matLanternYellow = new THREE.MeshBasicMaterial({ color: 0xf7d265 });
+      const matLanternOrange = new THREE.MeshBasicMaterial({ color: 0xef8242 });
+      const matLampLens = new THREE.MeshBasicMaterial({ color: THEMES.day.lampLensOffHex });
 
       const sakuraMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -639,7 +843,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uInkColor: sharedUniforms.uInkColor,
           uLightDir: sharedUniforms.uLightDir,
           uFogColor: sharedUniforms.uFogColor,
-          uFogDensity: sharedUniforms.uFogDensity,
+          uFogDensitySq: sharedUniforms.uFogDensitySq,
           uNightFactor: sharedUniforms.uNightFactor
         },
         vertexShader: commonVert,
@@ -651,7 +855,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           uRoadBase: { value: THEMES.day.roadBase.clone() },
           uInkColor: sharedUniforms.uInkColor,
           uFogColor: sharedUniforms.uFogColor,
-          uFogDensity: sharedUniforms.uFogDensity
+          uFogDensitySq: sharedUniforms.uFogDensitySq,
+          uNightFactor: sharedUniforms.uNightFactor
         },
         vertexShader: commonVert,
         fragmentShader: roadFrag
@@ -662,6 +867,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const whiteLineMat = new THREE.MeshBasicMaterial({ color: THEMES.day.roadLineHex });
       const centerDashMat = new THREE.MeshBasicMaterial({ color: THEMES.day.roadDashHex });
       const edgeInkMat = new THREE.LineBasicMaterial({ color: THEMES.day.inkHex });
+      const vehicleEdgeMat = new THREE.LineBasicMaterial({
+        color: THEMES.day.inkHex,
+        transparent: true,
+        opacity: 0.72
+      });
       const barkEdgeMat = new THREE.LineBasicMaterial({
         color: THEMES.day.inkHex,
         transparent: true,
@@ -670,7 +880,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const sakuraEdgeMat = new THREE.LineBasicMaterial({
         color: THEMES.day.sakuraEdgeHex,
         transparent: true,
-        opacity: 0.28
+        opacity: 0.24
       });
       const solidInkMat = new THREE.MeshBasicMaterial({ color: THEMES.day.inkHex });
       const catEyeMat = new THREE.MeshBasicMaterial({ color: THEMES.day.catEyeHex });
@@ -681,11 +891,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return mesh;
       }
 
-      const windowEntries = [];
-      const lanternMats = [];
-      const vendingMats = [];
-      const lampLensMats = [];
-      const nightOnlyMeshes = [];
+      const themedSignMats = [];
+      const dynamicNightMeshes = [];
 
       const buildingBoxes = [];
       const fenceBoxes = [];
@@ -702,46 +909,82 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const world = new THREE.Group();
       scene.add(world);
 
-      // 5. CLEAN UNLIT ROAD & SIDEWALKS
-      const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(190, 210), matPaperGround);
+      // 5. COZY JAPANESE STONE-EDGED STREET, SIDEWALKS, DRAINS & CROSSING BREAK
+      const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(200, 220), matPaperGround);
       baseGround.rotation.x = -Math.PI / 2;
       baseGround.position.set(0, -0.02, 0);
       world.add(baseGround);
 
-      const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.0, 127), roadMat);
+      // Narrower, warmer cozy lane (7.2m wide)
+      const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 114.4), roadMat);
       roadMesh.rotation.x = -Math.PI / 2;
-      roadMesh.position.set(0, 0.01, 1.5);
+      roadMesh.position.set(0, 0.01, 8.8);
       world.add(roadMesh);
 
-      [-3.65, 3.65].forEach((lx) => {
-        const line = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 124), whiteLineMat);
-        line.rotation.x = -Math.PI / 2;
-        line.position.set(lx, 0.016, 1.5);
-        world.add(line);
+      // Crisp warm-white road edge markings (broken cleanly across the fumikiri crossing at z = -24.5)
+      [-3.26, 3.26].forEach((lx) => {
+        // Segment 1: z = 65 down to -21.5
+        const lineA = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 86.5), whiteLineMat);
+        lineA.rotation.x = -Math.PI / 2;
+        lineA.position.set(lx, 0.016, 21.75);
+        world.add(lineA);
+
+        // Segment 2: z = -27.5 down to -48.2
+        const lineB = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 20.7), whiteLineMat);
+        lineB.rotation.x = -Math.PI / 2;
+        lineB.position.set(lx, 0.016, -37.85);
+        world.add(lineB);
       });
 
-      for (let z = 58; z >= -41; z -= 6.5) {
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 2.7), centerDashMat);
+      // Subtle center dashes (skipping fumikiri zone z = -20..-29)
+      for (let z = 58; z >= -42; z -= 6.5) {
+        if (z < -19.5 && z > -29.5) continue;
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.10, 2.3), centerDashMat);
         dash.rotation.x = -Math.PI / 2;
         dash.position.set(0, 0.016, z);
         world.add(dash);
       }
 
-      for (let cx = -2.9; cx <= 2.95; cx += 0.84) {
-        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 2.45), whiteLineMat);
+      // White stop line right before the railway crossing (Photo 2!)
+      const crossingStopLine = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 0.28), whiteLineMat);
+      crossingStopLine.rotation.x = -Math.PI / 2;
+      crossingStopLine.position.set(-1.55, 0.017, -20.5);
+      world.add(crossingStopLine);
+
+      // Subtle roadside drainage grates & circular manhole covers
+      [48, 34, 18, 2, -14, -34].forEach((mz, idx) => {
+        const mx = idx % 2 === 0 ? -2.95 : 2.95;
+        const grate = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.014, 0.72), matStone), 30);
+        grate.position.set(mx, 0.014, mz);
+        world.add(grate);
+      });
+      [41.5, 11.0, -7.5, -36.0].forEach((mz, idx) => {
+        const mh = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.014, 12), matStone), 35);
+        mh.position.set(idx % 2 === 0 ? -1.4 : 1.2, 0.014, mz);
+        world.add(mh);
+      });
+
+      // Crosswalk at destination end (z = -46.8)
+      for (let cx = -2.65; cx <= 2.7; cx += 0.80) {
+        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 2.35), whiteLineMat);
         stripe.rotation.x = -Math.PI / 2;
         stripe.position.set(cx, 0.017, -46.8);
         world.add(stripe);
       }
 
-      [-4.8, 4.8].forEach((sx) => {
-        const sidewalk = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 127), matCleanCurb), 30);
-        sidewalk.position.set(sx, 0.07, 1.5);
-        world.add(sidewalk);
+      // Cozy raised stone curbs/sidewalks (split cleanly around the fumikiri railway crossing z = -27.4..-21.6)
+      [-4.25, 4.25].forEach((sx) => {
+        const swFront = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.14, 87.6), matCleanCurb), 30);
+        swFront.position.set(sx, 0.07, 22.2);
+        world.add(swFront);
+
+        const swBack = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.14, 20.8), matCleanCurb), 30);
+        swBack.position.set(sx, 0.07, -37.8);
+        world.add(swBack);
       });
 
-      // 6. MULTI-PANE HOUSE WINDOWS, PORCH LANTERNS & VENDING MACHINES
-      function createWindowCanvasTex(mode, warmHex = '#ffd17a') {
+      // 6. WARM SHOJI / MULTI-PANE WINDOWS, PAPER LANTERNS, BAMBOO BLINDS & SHOP TEXTURES
+      function createWindowCanvasTex(mode, warmHex = '#ffd078') {
         const c = document.createElement('canvas');
         c.width = 128;
         c.height = 128;
@@ -749,34 +992,50 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         if (mode === 'riso') {
           const grad = ctx.createLinearGradient(0, 0, 128, 128);
-          grad.addColorStop(0, '#8d9cb5');
-          grad.addColorStop(1, '#687694');
+          grad.addColorStop(0, '#9ba2ab');
+          grad.addColorStop(1, '#717887');
           ctx.fillStyle = grad;
           ctx.fillRect(0, 0, 128, 128);
 
-          ctx.strokeStyle = 'rgba(255, 248, 232, 0.65)';
+          // Warm cream diagonal skylight reflection
+          ctx.strokeStyle = 'rgba(255, 245, 224, 0.68)';
           ctx.lineWidth = 10;
           ctx.beginPath();
           ctx.moveTo(14, 96); ctx.lineTo(96, 14);
           ctx.moveTo(46, 118); ctx.lineTo(118, 46);
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(27, 34, 72, 0.35)';
+          ctx.strokeStyle = 'rgba(44, 34, 29, 0.30)';
           ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.moveTo(22, 108); ctx.lineTo(108, 22);
           ctx.stroke();
+        } else if (mode === 'shojiDay') {
+          // Warm glowing paper shoji screen behind kōshi wood lattice
+          const grad = ctx.createLinearGradient(0, 0, 0, 128);
+          grad.addColorStop(0, '#fbf1dc');
+          grad.addColorStop(1, '#ebd7b5');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 128, 128);
+          ctx.strokeStyle = 'rgba(84, 58, 42, 0.55)';
+          ctx.lineWidth = 3;
+          for (let x = 16; x < 128; x += 16) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 128); ctx.stroke();
+          }
+          for (let y = 32; y < 128; y += 32) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(128, y); ctx.stroke();
+          }
         } else if (mode === 'nightLit') {
           const grad = ctx.createRadialGradient(64, 58, 10, 64, 64, 88);
-          grad.addColorStop(0, '#fff7d6');
+          grad.addColorStop(0, '#fff7d4');
           grad.addColorStop(0.55, warmHex);
-          grad.addColorStop(1, '#e89b3c');
+          grad.addColorStop(1, '#e08b32');
           ctx.fillStyle = grad;
           ctx.fillRect(0, 0, 128, 128);
         } else {
-          ctx.fillStyle = '#111830';
+          ctx.fillStyle = '#181a2c';
           ctx.fillRect(0, 0, 128, 128);
-          ctx.strokeStyle = 'rgba(130, 155, 210, 0.16)';
+          ctx.strokeStyle = 'rgba(180, 165, 195, 0.16)';
           ctx.lineWidth = 8;
           ctx.beginPath();
           ctx.moveTo(18, 98); ctx.lineTo(98, 18);
@@ -789,36 +1048,57 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       }
 
       const winTexRiso = createWindowCanvasTex('riso');
-      const winTexNightOff = createWindowCanvasTex('nightOff');
-      const winTexNightLitPalettes = [
-        createWindowCanvasTex('nightLit', '#ffd17a'),
-        createWindowCanvasTex('nightLit', '#ffb85c'),
-        createWindowCanvasTex('nightLit', '#fff0c2')
+      const winTexShojiDay = createWindowCanvasTex('shojiDay');
+      let _winTexNightOff = null;
+      let _winTexNightLitPalettes = null;
+      function getWinTexNightOff() {
+        if (!_winTexNightOff) _winTexNightOff = createWindowCanvasTex('nightOff');
+        return _winTexNightOff;
+      }
+      function getWinTexNightLitPalettes() {
+        if (!_winTexNightLitPalettes) {
+          _winTexNightLitPalettes = [
+            createWindowCanvasTex('nightLit', '#ffd078'),
+            createWindowCanvasTex('nightLit', '#ffb352'),
+            createWindowCanvasTex('nightLit', '#ffebc0')
+          ];
+        }
+        return _winTexNightLitPalettes;
+      }
+
+      // 6 deduplicated shared window materials (enables static geometry merging across all buildings)
+      const winMatShojiLit = new THREE.MeshBasicMaterial({ map: winTexShojiDay });
+      const winMatShojiOff = new THREE.MeshBasicMaterial({ map: winTexShojiDay });
+      const winMatRisoLit = [
+        new THREE.MeshBasicMaterial({ map: winTexRiso }),
+        new THREE.MeshBasicMaterial({ map: winTexRiso }),
+        new THREE.MeshBasicMaterial({ map: winTexRiso })
       ];
+      const winMatRisoOff = new THREE.MeshBasicMaterial({ map: winTexRiso });
 
       function createVendingTex(isNight) {
         const c = document.createElement('canvas');
         c.width = 128;
         c.height = 192;
         const ctx = c.getContext('2d');
-        ctx.fillStyle = isNight ? '#dff9ff' : '#f2eadc';
+        ctx.fillStyle = isNight ? '#fff5dc' : '#f6ead4';
         ctx.fillRect(0, 0, 128, 192);
         const rowColors = isNight
-          ? ['#ff6fa5', '#55d8ff', '#ffd166', '#8aff9e']
-          : ['#d48ca8', '#7fa8be', '#d4b878', '#8eb596'];
+          ? ['#ff7466', '#69d2c4', '#ffd166', '#f29eb4']
+          : ['#c96d5e', '#769e94', '#d8a85e', '#c98896'];
         for (let r = 0; r < 3; r++) {
           const y = 16 + r * 54;
-          ctx.fillStyle = isNight ? '#1b2744' : '#1b2248';
+          ctx.fillStyle = '#2c221d';
           ctx.fillRect(8, y + 36, 112, 8);
           for (let k = 0; k < 5; k++) {
             ctx.fillStyle = rowColors[(r + k) % rowColors.length];
             ctx.fillRect(14 + k * 21, y + 6, 14, 28);
-            ctx.strokeStyle = '#1b2248';
+            ctx.strokeStyle = '#2c221d';
             ctx.lineWidth = 2;
             ctx.strokeRect(14 + k * 21, y + 6, 14, 28);
           }
         }
-        ctx.strokeStyle = '#1b2248';
+        ctx.strokeStyle = '#2c221d';
         ctx.lineWidth = 6;
         ctx.strokeRect(3, 3, 122, 186);
         const tex = new THREE.CanvasTexture(c);
@@ -827,13 +1107,18 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       }
 
       const vendTexDay = createVendingTex(false);
-      const vendTexNight = createVendingTex(true);
+      let _vendTexNight = null;
+      function getVendTexNight() {
+        if (!_vendTexNight) _vendTexNight = createVendingTex(true);
+        return _vendTexNight;
+      }
+      const matVendingFront = new THREE.MeshBasicMaterial({ map: vendTexDay });
 
       let windowCounter = 0;
-      function addMultiPaneWindow(parent, { x, y, z, w, h, axis = 'x', dir = 1, forceLit = null }) {
+      function addMultiPaneWindow(parent, { x, y, z, w, h, axis = 'x', dir = 1, forceLit = null, isShoji = false }) {
         const idx = windowCounter++;
-        const isLitAtNight = forceLit !== null ? forceLit : ((idx * 7 + 3) % 10 < 7);
-        const warmIdx = idx % winTexNightLitPalettes.length;
+        const isLitAtNight = forceLit !== null ? forceLit : ((idx * 7 + 3) % 10 < 8);
+        const warmIdx = idx % 3;
 
         const winGroup = new THREE.Group();
         winGroup.position.set(x, y, z);
@@ -843,406 +1128,2229 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           winGroup.rotation.y = dir > 0 ? 0 : Math.PI;
         }
 
-        const frame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.12), matRoof));
+        const frame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.16, 0.12), matDarkWood));
         winGroup.add(frame);
 
-        const glassMat = new THREE.MeshBasicMaterial({ map: winTexRiso });
+        let glassMat;
+        if (isShoji) {
+          glassMat = isLitAtNight ? winMatShojiLit : winMatShojiOff;
+        } else {
+          glassMat = isLitAtNight ? winMatRisoLit[warmIdx] : winMatRisoOff;
+        }
         const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
         pane.position.z = 0.068;
         winGroup.add(pane);
 
-        const barThick = 0.048;
-        const barDepth = 0.04;
+        const barThick = 0.042;
+        const barDepth = 0.032;
         const vBar = new THREE.Mesh(new THREE.BoxGeometry(barThick, h + 0.02, barDepth), solidInkMat);
-        vBar.position.z = 0.088;
+        vBar.position.z = 0.086;
         winGroup.add(vBar);
 
         const hBar = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, barThick, barDepth), solidInkMat);
-        hBar.position.z = 0.088;
+        hBar.position.z = 0.092;
         winGroup.add(hBar);
 
-        const sill = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.08, 0.22), matWood));
+        const sill = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.08, 0.22), matCedarWood));
         sill.position.set(0, -h * 0.5 - 0.06, 0.06);
         winGroup.add(sill);
 
         if (isLitAtNight) {
-          const glow = new THREE.Mesh(new THREE.PlaneGeometry(w * 2.1, h * 2.0), matWarmWinGlow);
+          const glow = new THREE.Mesh(new THREE.PlaneGeometry(w * 2.15, h * 2.05), matWarmWinGlow);
           glow.position.z = 0.16;
-          glow.visible = false;
+          glow.userData.nightStatic = true;
           winGroup.add(glow);
-          nightOnlyMeshes.push(glow);
         }
-
-        windowEntries.push({
-          mat: glassMat,
-          isLitAtNight,
-          nightLitTex: winTexNightLitPalettes[warmIdx]
-        });
 
         parent.add(winGroup);
       }
 
-      function addPorchLantern(parent, x, y, z) {
+      function addPorchLantern(parent, x, y, z, colorType = 'cream') {
         const lg = new THREE.Group();
         lg.position.set(x, y, z);
 
-        const cap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.32), matRoof));
-        cap.position.y = 0.22;
+        const cap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.28), matDarkWood));
+        cap.position.y = 0.21;
         lg.add(cap);
 
-        const base = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.28), matRoof));
-        base.position.y = -0.22;
+        const base = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.24), matDarkWood));
+        base.position.y = -0.21;
         lg.add(base);
 
-        const coreMat = new THREE.MeshBasicMaterial({ color: 0xeee4d2 });
-        const core = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.38, 0.22), coreMat));
+        const coreMat = colorType === 'red' ? matLanternRed : matLanternCream;
+        const core = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.36, 8), coreMat), 32);
         lg.add(core);
-        lanternMats.push(coreMat);
 
-        const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.65), matLanternGlow);
-        halo.position.z = 0.22;
-        halo.visible = false;
+        const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), matLanternGlow);
+        halo.position.z = 0.20;
+        halo.userData.nightStatic = true;
         lg.add(halo);
-        nightOnlyMeshes.push(halo);
 
-        const haloSide = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.65), matLanternGlow);
+        const haloSide = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), matLanternGlow);
         haloSide.rotation.y = Math.PI / 2;
-        haloSide.visible = false;
+        haloSide.userData.nightStatic = true;
         lg.add(haloSide);
-        nightOnlyMeshes.push(haloSide);
 
         parent.add(lg);
       }
 
-      // 7. EXPLICIT PARCEL ZONING: BUILDINGS + DESTINATION SHOP-HOUSE + BLACK CAT
-      function createSideBuilding(zCenter, depth, side, variant) {
-        const group = new THREE.Group();
-        const width = 6.8 + (variant % 2) * 0.6;
-        const height = 5.8 + (variant % 3) * 1.25;
-        const xCenter = side * (5.85 + width * 0.5);
-        group.position.set(xCenter, 0, zCenter);
+      function addPottedShrub(parent, x, y, z, scale = 1.0) {
+        const pg = new THREE.Group();
+        pg.position.set(x, y, z);
+        pg.scale.setScalar(scale);
 
-        const wallMats = [matClapboard, matCorrugated, matPlaster, matCorrugatedDark];
-        const wallMat = wallMats[variant % wallMats.length];
+        const pot = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.34, 7), matPot), 28);
+        pot.position.y = 0.17;
+        pg.add(pot);
 
-        const body = addEdges(new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), wallMat));
-        body.position.y = height * 0.5;
-        group.add(body);
+        const bush1 = addEdges(new THREE.Mesh(new THREE.DodecahedronGeometry(0.30, 0), matShrub), 30);
+        bush1.position.set(0, 0.46, 0);
+        bush1.scale.set(1.1, 0.9, 1.1);
+        pg.add(bush1);
 
-        const roofGeo = new THREE.ConeGeometry(Math.max(width, depth) * 0.75, 1.95, 4);
-        roofGeo.rotateY(Math.PI / 4);
-        const roof = addEdges(new THREE.Mesh(roofGeo, matRoof));
-        roof.position.y = height + 0.94;
-        roof.scale.set((width / Math.max(width, depth)) * 1.06, 1, (depth / Math.max(width, depth)) * 1.06);
-        group.add(roof);
+        const bush2 = addEdges(new THREE.Mesh(new THREE.DodecahedronGeometry(0.20, 0), matShrub), 30);
+        bush2.position.set(0.14, 0.56, 0.08);
+        pg.add(bush2);
 
-        const faceX = -side * (width * 0.5);
-        const faceDir = -side;
+        parent.add(pg);
+      }
 
-        [-depth * 0.24, depth * 0.24].forEach((wz) => {
-          addMultiPaneWindow(group, {
-            x: faceX, y: height - 1.55, z: wz,
-            w: 1.48, h: 1.18, axis: 'x', dir: faceDir
-          });
+      // Standing Japanese wooden Andon / Kanban sign on sidewalk stoop (Photo 1!)
+      function addStandingSignboard(parent, x, y, z, kanji, rotY = 0) {
+        const sg = new THREE.Group();
+        sg.position.set(x, y, z);
+        sg.rotation.y = rotY;
+
+        // A-frame dark timber side rails
+        [-0.24, 0.24].forEach((px) => {
+          const post = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.94, 0.06), matDarkWood));
+          post.position.set(px, 0.47, 0);
+          sg.add(post);
+        });
+        const topBar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.09), matDarkWood));
+        topBar.position.set(0, 0.92, 0);
+        sg.add(topBar);
+
+        const dayTex = createVerticalSignTex(kanji, false, true);
+        const faceMat = new THREE.MeshBasicMaterial({ map: dayTex });
+        const board = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.68), faceMat);
+        board.position.set(0, 0.54, 0.036);
+        sg.add(board);
+        const boardBack = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.68), faceMat);
+        boardBack.rotation.y = Math.PI;
+        boardBack.position.set(0, 0.54, -0.036);
+        sg.add(boardBack);
+        themedSignMats.push({
+          mat: faceMat,
+          dayTex,
+          nightTex: null,
+          getNightTex: () => createVerticalSignTex(kanji, true, true)
         });
 
-        if (variant % 3 === 0) {
-          const shutter = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.55, 2.9), matShutter));
-          shutter.position.set(faceX + faceDir * 0.06, 1.275, 0.2);
-          group.add(shutter);
+        const boardCore = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.70, 0.06), matPlaster));
+        boardCore.position.set(0, 0.54, 0);
+        sg.add(boardCore);
 
-          const awning = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.14, 3.25), matCorrugated));
-          awning.position.set(faceX + faceDir * 0.44, 2.7, 0.2);
-          awning.rotation.z = side * 0.22;
-          group.add(awning);
+        const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.3), matLanternGlow);
+        glow.position.set(0, 0.54, 0.08);
+        glow.userData.nightStatic = true;
+        sg.add(glow);
 
-          addPorchLantern(group, faceX + faceDir * 0.28, 2.35, -2.3);
-        } else if (variant % 3 === 1) {
-          const balcony = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 3.6), matCorrugatedDark));
-          balcony.position.set(faceX + faceDir * 0.36, 3.45, 0);
-          group.add(balcony);
+        parent.add(sg);
+      }
 
-          addMultiPaneWindow(group, {
-            x: faceX, y: 1.65, z: 1.6,
-            w: 1.45, h: 1.25, axis: 'x', dir: faceDir
+      // Low-poly parked Japanese Mamachari Bicycle
+      function addBicycle(parent, x, y, z, rotY = 0) {
+        const bg = new THREE.Group();
+        bg.position.set(x, y, z);
+        bg.rotation.y = rotY;
+        bg.rotation.z = 0.09; // casual kickstand lean
+
+        [-0.52, 0.52].forEach((wx) => {
+          const wheel = addEdges(new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.032, 6, 12), matDarkWood), 35);
+          wheel.position.set(wx, 0.30, 0);
+          bg.add(wheel);
+        });
+
+        const frameBar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.045, 0.045), matCombiniBlue));
+        frameBar.position.set(0, 0.48, 0);
+        frameBar.rotation.z = -0.18;
+        bg.add(frameBar);
+
+        const seatPost = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.44, 0.04), matMetalArm));
+        seatPost.position.set(-0.22, 0.54, 0);
+        seatPost.rotation.z = 0.22;
+        bg.add(seatPost);
+
+        const seat = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.14), matDarkWood));
+        seat.position.set(-0.26, 0.77, 0);
+        bg.add(seat);
+
+        const stem = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.58, 0.04), matMetalArm));
+        stem.position.set(0.42, 0.62, 0);
+        stem.rotation.z = 0.16;
+        bg.add(stem);
+
+        const handlebar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.48), matMetalArm));
+        handlebar.position.set(0.38, 0.90, 0);
+        bg.add(handlebar);
+
+        const basket = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.30), matBamboo));
+        basket.position.set(0.56, 0.74, 0);
+        bg.add(basket);
+
+        parent.add(bg);
+      }
+
+      function normalizeGeoUVs(geo) {
+        geo.computeBoundingBox();
+        const size = new THREE.Vector3();
+        geo.boundingBox.getSize(size);
+        const uv = geo.attributes.uv;
+        if (!uv) return geo;
+        const maxSpan = Math.max(size.x, size.y, size.z, 1);
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) / maxSpan, uv.getY(i) / maxSpan);
+        }
+        uv.needsUpdate = true;
+        return geo;
+      }
+
+      function addVendingMachine(parent, { x, y = 0.14, z, rotY = 0 }) {
+        const vmGroup = new THREE.Group();
+        vmGroup.position.set(x, y, z);
+        vmGroup.rotation.y = rotY;
+
+        const vmBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.12, 1.88, 0.62), matPlaster));
+        vmBody.position.y = 0.94;
+        vmGroup.add(vmBody);
+
+        const vmScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 1.22), matVendingFront);
+        vmScreen.position.set(0, 1.14, 0.32);
+        vmGroup.add(vmScreen);
+
+        const vmGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.1), matVendingGlow);
+        vmGlow.position.set(0, 1.14, 0.40);
+        vmGlow.userData.nightStatic = true;
+        vmGroup.add(vmGlow);
+
+        parent.add(vmGroup);
+      }
+
+      function createBuildingTex(w, h, drawFn) {
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        drawFn(ctx, w, h);
+        const tex = new THREE.CanvasTexture(c);
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function createVerticalSignTex(text, isNight, lightPaper = false) {
+        return createBuildingTex(128, 320, (ctx, w, h) => {
+          if (lightPaper) {
+            ctx.fillStyle = isNight ? '#fff2cc' : '#f8efdc';
+          } else {
+            ctx.fillStyle = isNight ? '#3a271f' : '#3a2a22';
+          }
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = lightPaper ? '#2c221d' : (isNight ? '#ffda88' : '#e6d4b5');
+          ctx.lineWidth = 7;
+          ctx.strokeRect(7, 7, w - 14, h - 14);
+
+          ctx.fillStyle = lightPaper ? '#2c221d' : (isNight ? '#fff5dc' : '#f8efdc');
+          const chars = Array.from(text);
+          const fontSize = chars.length > 4 ? 42 : 52;
+          ctx.font = `700 ${fontSize}px serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const step = (h - 48) / Math.max(1, chars.length);
+          chars.forEach((ch, idx) => {
+            ctx.fillText(ch, w * 0.5, 28 + step * (idx + 0.5));
           });
-          addPorchLantern(group, faceX + faceDir * 0.26, 2.25, -2.1);
-        } else {
-          const vmGroup = new THREE.Group();
-          vmGroup.position.set(faceX + faceDir * 0.38, 0.14, 1.45);
+        });
+      }
 
-          const vmBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.92, 1.18), matPlaster));
-          vmBody.position.y = 0.96;
-          vmGroup.add(vmBody);
+      function createHorizontalKanbanTex(text, isNight, bgDay = '#f6ebd6', fgDay = '#2c221d') {
+        return createBuildingTex(512, 128, (ctx, w, h) => {
+          ctx.fillStyle = isNight ? '#fff2cf' : bgDay;
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 9;
+          ctx.strokeRect(6, 6, w - 12, h - 12);
+          ctx.fillStyle = fgDay;
+          ctx.font = 'bold 62px serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, w * 0.5, h * 0.5 + 3);
+        });
+      }
 
-          const vmFrontMat = new THREE.MeshBasicMaterial({ map: vendTexDay });
-          const vmScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 1.26), vmFrontMat);
-          vmScreen.position.set(faceDir * 0.34, 1.16, 0);
-          vmScreen.rotation.y = faceDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-          vmGroup.add(vmScreen);
-          vendingMats.push({ mat: vmFrontMat });
+      function createRamenSignTex(isNight) {
+        return createBuildingTex(512, 144, (ctx, w, h) => {
+          ctx.fillStyle = isNight ? '#3d2820' : '#3b2b24';
+          ctx.fillRect(0, 0, w, h);
 
-          const vmGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.2), matVendingGlow);
-          vmGlow.position.set(faceDir * 0.42, 1.16, 0);
-          vmGlow.rotation.y = faceDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-          vmGlow.visible = false;
-          vmGroup.add(vmGlow);
-          nightOnlyMeshes.push(vmGlow);
+          ctx.strokeStyle = isNight ? '#ffe08c' : '#e8d5b3';
+          ctx.lineWidth = 8;
+          ctx.strokeRect(8, 8, w - 16, h - 16);
 
-          group.add(vmGroup);
+          ctx.fillStyle = isNight ? '#fff7dc' : '#fbf2e0';
+          ctx.font = 'bold 72px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('ラーメン', w * 0.5, h * 0.5 + 4);
+        });
+      }
 
-          addMultiPaneWindow(group, {
-            x: faceX, y: 1.75, z: -2.0,
-            w: 1.35, h: 1.15, axis: 'x', dir: faceDir
+      function createPokecenterPCSignTex(isNight) {
+        return createBuildingTex(256, 128, (ctx, w, h) => {
+          ctx.fillStyle = isNight ? '#fff6de' : '#faf0dd';
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 10;
+          ctx.strokeRect(5, 5, w - 10, h - 10);
+
+          ctx.fillStyle = isNight ? '#ff595e' : '#c94c48';
+          ctx.font = 'bold 64px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('P.C', w * 0.5, h * 0.45);
+
+          for (let dx = 48; dx <= w - 48; dx += 24) {
+            ctx.fillRect(dx - 6, h - 28, 12, 8);
+          }
+        });
+      }
+
+      function createCombiniBadgeTex(isNight) {
+        return createBuildingTex(256, 96, (ctx, w, h) => {
+          ctx.fillStyle = isNight ? '#fff4d6' : '#f8edd8';
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 7;
+          ctx.strokeRect(4, 4, w - 8, h - 8);
+          ctx.fillStyle = '#2c221d';
+          ctx.font = 'bold 34px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('24H MART', w * 0.5, h * 0.5 + 2);
+        });
+      }
+
+      function createCombiniGlassTex(isNight) {
+        return createBuildingTex(512, 256, (ctx, w, h) => {
+          if (isNight) {
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, '#fff7df');
+            g.addColorStop(1, '#ffe4b3');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.fillStyle = 'rgba(66, 46, 36, 0.22)';
+            ctx.fillRect(36, 118, w - 72, 16);
+            ctx.fillRect(36, 174, w - 72, 16);
+            ctx.fillStyle = 'rgba(220, 120, 82, 0.50)';
+            ctx.fillRect(54, 90, 48, 28);
+            ctx.fillStyle = 'rgba(116, 175, 138, 0.50)';
+            ctx.fillRect(130, 90, 56, 28);
+            ctx.fillStyle = 'rgba(235, 148, 160, 0.50)';
+            ctx.fillRect(216, 90, 52, 28);
+          } else {
+            const g = ctx.createLinearGradient(0, 0, w, h);
+            g.addColorStop(0, '#97a1ab');
+            g.addColorStop(1, '#737d8c');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.fillStyle = 'rgba(44, 34, 29, 0.14)';
+            ctx.fillRect(36, 128, w - 72, 14);
+            ctx.fillRect(36, 180, w - 72, 14);
+
+            ctx.strokeStyle = 'rgba(255, 245, 224, 0.58)';
+            ctx.lineWidth = 14;
+            ctx.beginPath();
+            ctx.moveTo(40, 220); ctx.lineTo(200, 30);
+            ctx.moveTo(140, 235); ctx.lineTo(295, 45);
+            ctx.moveTo(310, 215); ctx.lineTo(445, 50);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(3, 3, w - 6, h - 6);
+        });
+      }
+
+      function createCombiniDoorTex(isNight) {
+        return createBuildingTex(256, 256, (ctx, w, h) => {
+          ctx.fillStyle = isNight ? '#fff0cf' : '#85909c';
+          ctx.fillRect(0, 0, w, h);
+          if (!isNight) {
+            ctx.strokeStyle = 'rgba(255, 246, 226, 0.52)';
+            ctx.lineWidth = 10;
+            ctx.beginPath();
+            ctx.moveTo(28, 210); ctx.lineTo(148, 40);
+            ctx.stroke();
+          }
+          ctx.fillStyle = isNight ? '#58946e' : '#2c221d';
+          ctx.fillRect(0, h * 0.48, w, 14);
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(3, 3, w - 6, h - 6);
+        });
+      }
+
+      function createPokecenterDoorTex(isNight) {
+        return createBuildingTex(512, 256, (ctx, w, h) => {
+          if (isNight) {
+            const g = ctx.createRadialGradient(w * 0.5, h * 0.45, 24, w * 0.5, h * 0.5, w * 0.65);
+            g.addColorStop(0, '#fff9e4');
+            g.addColorStop(0.55, '#ffe3ad');
+            g.addColorStop(1, '#f4c58a');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+          } else {
+            const g = ctx.createLinearGradient(0, 0, w, h);
+            g.addColorStop(0, '#a2b2be');
+            g.addColorStop(1, '#7a8e9e');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+
+            ctx.strokeStyle = 'rgba(255, 248, 232, 0.60)';
+            ctx.lineWidth = 16;
+            ctx.beginPath();
+            ctx.moveTo(48, 224); ctx.lineTo(192, 32);
+            ctx.moveTo(260, 224); ctx.lineTo(405, 32);
+            ctx.stroke();
+          }
+          ctx.fillStyle = isNight ? '#eb665c' : '#c9564e';
+          ctx.fillRect(0, h * 0.46, w, 12);
+          ctx.fillStyle = '#2c221d';
+          ctx.fillRect(w * 0.5 - 4, 0, 8, h);
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 8;
+          ctx.strokeRect(4, 4, w - 8, h - 8);
+        });
+      }
+
+      function createPokeballEmblemTex(isNight) {
+        return createBuildingTex(256, 256, (ctx, w, h) => {
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const r = 114;
+          ctx.clearRect(0, 0, w, h);
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, Math.PI, 0);
+          ctx.closePath();
+          ctx.fillStyle = isNight ? '#ff645c' : '#cc544c';
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI);
+          ctx.closePath();
+          ctx.fillStyle = isNight ? '#fffaf0' : '#f8efe0';
+          ctx.fill();
+
+          ctx.fillStyle = '#2c221d';
+          ctx.fillRect(cx - r, cy - 12, r * 2, 24);
+
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 14;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, 32, 0, Math.PI * 2);
+          ctx.fillStyle = isNight ? '#fffaf0' : '#f8efe0';
+          ctx.fill();
+          ctx.lineWidth = 11;
+          ctx.strokeStyle = '#2c221d';
+          ctx.stroke();
+        });
+      }
+
+      // Japanese Street Parking Sign texture (Photo 3: Blue circle P/40 + Blue square P!)
+      function createParkingSignTex(kind) {
+        return createBuildingTex(192, 192, (ctx, w, h) => {
+          ctx.clearRect(0, 0, w, h);
+          if (kind === 'circle') {
+            ctx.beginPath();
+            ctx.arc(w / 2, h / 2, 86, 0, Math.PI * 2);
+            ctx.fillStyle = '#3f76a3';
+            ctx.fill();
+            ctx.lineWidth = 10;
+            ctx.strokeStyle = '#faf1e0';
+            ctx.stroke();
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = '#2c221d';
+            ctx.stroke();
+            ctx.fillStyle = '#faf1e0';
+            ctx.font = 'bold 82px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('P', w * 0.44, h * 0.46);
+            ctx.font = 'bold 34px monospace';
+            ctx.fillText('40', w * 0.72, h * 0.64);
+          } else {
+            ctx.fillStyle = '#3f76a3';
+            ctx.fillRect(10, 10, w - 20, h - 20);
+            ctx.lineWidth = 10;
+            ctx.strokeStyle = '#faf1e0';
+            ctx.strokeRect(18, 18, w - 36, h - 36);
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = '#2c221d';
+            ctx.strokeRect(10, 10, w - 20, h - 20);
+            ctx.fillStyle = '#faf1e0';
+            ctx.font = 'bold 116px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('P', w / 2, h / 2 + 4);
+          }
+        });
+      }
+
+      // Train side/cab window texture (Photo 2 yellow commuter train!)
+      function createTrainWindowTex(isNight) {
+        return createBuildingTex(256, 128, (ctx, w, h) => {
+          if (isNight) {
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, '#fff7d4');
+            g.addColorStop(1, '#ffd47a');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+            // Subtle warm commuter silhouettes inside
+            ctx.fillStyle = 'rgba(54, 38, 32, 0.34)';
+            ctx.beginPath();
+            ctx.arc(76, 52, 16, 0, Math.PI * 2);
+            ctx.arc(178, 56, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillRect(54, 68, 44, 60);
+            ctx.fillRect(158, 70, 42, 58);
+          } else {
+            const g = ctx.createLinearGradient(0, 0, 0, h);
+            g.addColorStop(0, '#5d6878');
+            g.addColorStop(1, '#3f4959');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+            // Soft silhouette & diagonal sky streak
+            ctx.fillStyle = 'rgba(255, 244, 224, 0.26)';
+            ctx.beginPath();
+            ctx.moveTo(20, h); ctx.lineTo(80, 0); ctx.lineTo(116, 0); ctx.lineTo(56, h);
+            ctx.fill();
+          }
+          ctx.strokeStyle = '#2c221d';
+          ctx.lineWidth = 8;
+          ctx.strokeRect(4, 4, w - 8, h - 8);
+        });
+      }
+
+      const ramenSignTexDay = createRamenSignTex(false);
+      const pokecenterPCSignTexDay = createPokecenterPCSignTex(false);
+      const combiniBadgeTexDay = createCombiniBadgeTex(false);
+      const combiniGlassTexDay = createCombiniGlassTex(false);
+      const combiniDoorTexDay = createCombiniDoorTex(false);
+      const pokecenterDoorTexDay = createPokecenterDoorTex(false);
+      const pokeballTexDay = createPokeballEmblemTex(false);
+      const trainWinTexDay = createTrainWindowTex(false);
+      const matTrainSideWin = new THREE.MeshBasicMaterial({ map: trainWinTexDay });
+      themedSignMats.push({
+        mat: matTrainSideWin,
+        dayTex: trainWinTexDay,
+        nightTex: null,
+        getNightTex: () => createTrainWindowTex(true)
+      });
+
+      // 7. COZY KYOTO / TOKYO MACHIYA ARCHITECTURE BUILDERS
+      function addGabledRoof(parent, frontSpan, depthSpan, height, roofH = 1.65, roofMat = matRoof) {
+        const halfD = depthSpan * 0.5 + 0.48;
+        const shape = new THREE.Shape();
+        shape.moveTo(-halfD, 0);
+        shape.lineTo(0, roofH);
+        shape.lineTo(halfD, 0);
+        shape.closePath();
+
+        const extrudeLen = frontSpan + 0.56;
+        const geo = normalizeGeoUVs(new THREE.ExtrudeGeometry(shape, { depth: extrudeLen, bevelEnabled: false }));
+        geo.translate(0, 0, -extrudeLen * 0.5);
+        geo.rotateY(-Math.PI / 2);
+
+        const roof = addEdges(new THREE.Mesh(geo, roofMat));
+        roof.position.y = height;
+        parent.add(roof);
+
+        // Traditional kawara ridge beam on crest
+        const ridge = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.68, 0.20, 0.28), roofMat));
+        ridge.position.set(0, height + roofH + 0.06, 0);
+        parent.add(ridge);
+      }
+
+      // Traditional Kyoto Machiya 2-Storey Townhouse (Photo 1: wooden kōshi lattice, tiled overhanging hisashi eaves, bamboo sudare blinds!)
+      function createMachiyaShop({
+        xCenter,
+        zCenter,
+        rotY,
+        frontSpan = 8.2,
+        depthSpan = 6.2,
+        height = 6.1,
+        upperMat = matPlaster,
+        roofMat = matRoof,
+        norenMat = matNorenIndigo,
+        hasSudare = true,
+        hasNoren = true,
+        signKanji = '茶房',
+        horizontalSign = null,
+        standingSign = null,
+        hasBicycle = false,
+        lanternColor = 'cream'
+      }) {
+        const group = new THREE.Group();
+        group.position.set(xCenter, 0, zCenter);
+        group.rotation.y = rotY;
+
+        const faceZ = depthSpan * 0.5;
+        const lowerH = 2.85;
+        const upperH = height - lowerH;
+
+        // Low Kyoto granite plinth along base
+        const plinth = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.14, 0.28, depthSpan + 0.14), matStoneWall));
+        plinth.position.y = 0.14;
+        group.add(plinth);
+
+        // Lower floor: warm dark cedar machiya timber frame
+        const lowerBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan, lowerH, depthSpan), matDarkWood));
+        lowerBody.position.y = 0.28 + lowerH * 0.5;
+        group.add(lowerBody);
+
+        // Upper floor: warm shikkui plaster with dark corner timber posts
+        const upperBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan, upperH, depthSpan), upperMat));
+        upperBody.position.y = 0.28 + lowerH + upperH * 0.5;
+        group.add(upperBody);
+
+        // Exposed dark timber corner posts on upper story
+        [-frontSpan * 0.49, frontSpan * 0.49].forEach((px) => {
+          const post = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, upperH, 0.18), matDarkWood));
+          post.position.set(px, 0.28 + lowerH + upperH * 0.5, faceZ + 0.02);
+          group.add(post);
+        });
+
+        // Deep overhanging Kawara gabled roof
+        addGabledRoof(group, frontSpan, depthSpan, 0.28 + height, 1.55, roofMat);
+
+        // Signature Photo 1 projecting tiled lower eave (hisashi) overhanging the sidewalk!
+        const eaveGroup = new THREE.Group();
+        eaveGroup.position.set(0, 0.28 + lowerH + 0.08, faceZ + 0.52);
+        eaveGroup.rotation.x = 0.28;
+        const eaveDeck = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.36, 0.14, 1.24), roofMat));
+        eaveGroup.add(eaveDeck);
+        const ribCount = Math.max(4, Math.floor(frontSpan / 1.15));
+        for (let i = 0; i <= ribCount; i++) {
+          const rx = -frontSpan * 0.46 + (i / ribCount) * (frontSpan * 0.92);
+          const rib = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 1.22), roofMat));
+          rib.position.set(rx, 0.09, 0);
+          eaveGroup.add(rib);
+        }
+        group.add(eaveGroup);
+
+        // Timber eave support brackets
+        [-frontSpan * 0.42, 0, frontSpan * 0.42].forEach((bx) => {
+          const brace = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.96), matCedarWood));
+          brace.position.set(bx, 0.28 + lowerH - 0.12, faceZ + 0.42);
+          group.add(brace);
+        });
+
+        // Ground floor: traditional Kōshi wooden lattice sliding doors + glowing shoji panes
+        const latticeX = -frontSpan * 0.20;
+        const latticeW = Math.min(2.8, frontSpan * 0.36);
+        addMultiPaneWindow(group, {
+          x: latticeX, y: 0.28 + 1.18, z: faceZ,
+          w: latticeW, h: 2.02, axis: 'z', dir: 1, isShoji: true, forceLit: true
+        });
+        // Fine vertical wooden kōshi slats in front of sliding door
+        const slatSteps = 8;
+        for (let s = 1; s < slatSteps; s++) {
+          const sx = latticeX - latticeW * 0.5 + (s / slatSteps) * latticeW;
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(0.036, 2.02, 0.04), matCedarWood);
+          slat.position.set(sx, 0.28 + 1.18, faceZ + 0.105);
+          group.add(slat);
+        }
+
+        // Right ground-floor cozy warm window
+        addMultiPaneWindow(group, {
+          x: frontSpan * 0.25, y: 0.28 + 1.48, z: faceZ,
+          w: 1.75, h: 1.25, axis: 'z', dir: 1, isShoji: true
+        });
+
+        // Hanging Noren curtain under the hisashi eaves
+        if (hasNoren) {
+          const norenW = 2.15;
+          const rod = new THREE.Mesh(new THREE.BoxGeometry(norenW + 0.24, 0.04, 0.04), solidInkMat);
+          rod.position.set(latticeX, 0.28 + 2.38, faceZ + 0.24);
+          group.add(rod);
+          [-0.72, 0, 0.72].forEach((nx) => {
+            const flap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.62, 0.04), norenMat));
+            flap.position.set(latticeX + nx, 0.28 + 2.04, faceZ + 0.24);
+            group.add(flap);
           });
         }
 
-        const ac = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.82), matPlaster));
-        ac.position.set(faceX + faceDir * 0.22, 0.42, -depth * 0.36);
-        group.add(ac);
+        // Upper floor windows + signature Photo 1 draped/rolled bamboo Sudare sun-blinds!
+        const upperMidY = 0.28 + lowerH + upperH * 0.52;
+        [-frontSpan * 0.24, frontSpan * 0.24].forEach((wx) => {
+          addMultiPaneWindow(group, {
+            x: wx, y: upperMidY, z: faceZ,
+            w: 1.65, h: 1.22, axis: 'z', dir: 1, isShoji: false
+          });
+        });
+
+        if (hasSudare) {
+          // Draped golden woven bamboo sun-blind hanging from upper eave (Photo 1!)
+          const blindW = frontSpan * 0.56;
+          const blindH = upperH * 0.74;
+          const blind = addEdges(new THREE.Mesh(new THREE.BoxGeometry(blindW, blindH, 0.05), matBamboo));
+          blind.position.set(-frontSpan * 0.12, upperMidY + 0.22, faceZ + 0.24);
+          blind.rotation.x = -0.07; // gently angled outward over the eave
+          group.add(blind);
+
+          const blindRoll = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, blindW + 0.14, 8), matDarkWood), 30);
+          blindRoll.rotation.z = Math.PI / 2;
+          blindRoll.position.set(-frontSpan * 0.12, upperMidY + 0.22 - blindH * 0.48, faceZ + 0.28);
+          group.add(blindRoll);
+        } else {
+          // Low wooden Kyoto upper balcony rail (tesuri)
+          const rail = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan * 0.78, 0.72, 0.34), matDarkWood));
+          rail.position.set(0, 0.28 + lowerH + 0.68, faceZ + 0.22);
+          group.add(rail);
+        }
+
+        // Vertical wooden shop signboard hanging beneath the hisashi (Photo 1!)
+        if (signKanji) {
+          const svDay = createVerticalSignTex(signKanji, false, false);
+          const svMat = new THREE.MeshBasicMaterial({ map: svDay });
+          const sbFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.18, 0.08), matDarkWood));
+          sbFrame.position.set(frontSpan * 0.42, 0.28 + 1.98, faceZ + 0.32);
+          group.add(sbFrame);
+          const sbFace = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 1.10), svMat);
+          sbFace.position.set(frontSpan * 0.42, 0.28 + 1.98, faceZ + 0.365);
+          group.add(sbFace);
+          themedSignMats.push({
+            mat: svMat,
+            dayTex: svDay,
+            nightTex: null,
+            getNightTex: () => createVerticalSignTex(signKanji, true, false)
+          });
+        }
+
+        // Optional horizontal wooden kanban signboard (e.g., 藤原豆腐店 right behind the AE86!)
+        if (horizontalSign) {
+          const hkDay = createHorizontalKanbanTex(horizontalSign, false);
+          const hkMat = new THREE.MeshBasicMaterial({ map: hkDay });
+          const hkBox = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.86, 0.12), matDarkWood));
+          hkBox.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.16);
+          group.add(hkBox);
+          const hkFace = new THREE.Mesh(new THREE.PlaneGeometry(3.62, 0.72), hkMat);
+          hkFace.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.23);
+          group.add(hkFace);
+          themedSignMats.push({
+            mat: hkMat,
+            dayTex: hkDay,
+            nightTex: null,
+            getNightTex: () => createHorizontalKanbanTex(horizontalSign, true)
+          });
+
+          const hkGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.5), matWarmWinGlow);
+          hkGlow.position.set(0.3, 0.28 + lowerH + 0.54, faceZ + 0.30);
+          hkGlow.userData.nightStatic = true;
+          group.add(hkGlow);
+        }
+
+        // Warm hanging chōchin lantern beside door
+        addPorchLantern(group, latticeX + latticeW * 0.5 + 0.42, 0.28 + 2.15, faceZ + 0.38, lanternColor);
+
+        // Cozy potted shrubs along stone stoop
+        addPottedShrub(group, frontSpan * 0.36, 0.14, faceZ + 0.36, 0.92);
+        addPottedShrub(group, -frontSpan * 0.41, 0.14, faceZ + 0.34, 0.78);
+
+        if (standingSign) {
+          addStandingSignboard(group, frontSpan * 0.12, 0.14, faceZ + 0.52, standingSign, -0.18);
+        }
+
+        if (hasBicycle) {
+          addBicycle(group, frontSpan * 0.24, 0.14, faceZ + 0.44, 0.08);
+        }
 
         world.add(group);
         registerBox(group, buildingBoxes, 0.0);
       }
 
-      const leftBuildings = [
-        { z: 50.0,  depth: 10.0 },
-        { z: 25.0,  depth: 10.0 },
-        { z: 0.0,   depth: 10.0 },
-        { z: -25.0, depth: 10.0 }
-      ];
-      const rightBuildings = [
-        { z: 37.5,  depth: 10.0 },
-        { z: 12.5,  depth: 10.0 },
-        { z: -12.5, depth: 10.0 },
-        { z: -37.5, depth: 10.0 }
-      ];
+      // Cozy 1-Storey Sloped-Eave Machiya / Tea Shop (adds charming low Kyoto skyline rhythm!)
+      function createSmallMachiya({
+        xCenter,
+        zCenter,
+        rotY,
+        frontSpan = 7.6,
+        depthSpan = 5.8,
+        height = 3.35,
+        wallMat = matPlasterWarm,
+        roofMat = matRoof,
+        norenMat = matNorenRed,
+        signKanji = '甘味',
+        hasAwning = false
+      }) {
+        const group = new THREE.Group();
+        group.position.set(xCenter, 0, zCenter);
+        group.rotation.y = rotY;
 
-      leftBuildings.forEach((b, i) => createSideBuilding(b.z, b.depth, -1, i));
-      rightBuildings.forEach((b, i) => createSideBuilding(b.z, b.depth, 1, i + 2));
+        const halfD = depthSpan * 0.5;
+        const slopeBackToFront = 0.95;
+        const hFront = height;
+        const hBack = height + slopeBackToFront;
 
-      function createDestinationShopHouse() {
-        const shop = new THREE.Group();
-        shop.position.set(0.6, 0, -56.6);
+        const shape = new THREE.Shape();
+        shape.moveTo(-halfD, 0);
+        shape.lineTo(-halfD, hBack);
+        shape.lineTo(halfD, hFront);
+        shape.lineTo(halfD, 0);
+        shape.closePath();
 
-        const w = 7.6, h = 6.8, d = 6.8;
-        const body = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matCorrugatedDark));
-        body.position.y = h * 0.5;
-        shop.add(body);
+        const bodyGeo = normalizeGeoUVs(new THREE.ExtrudeGeometry(shape, { depth: frontSpan, bevelEnabled: false }));
+        bodyGeo.translate(0, 0, -frontSpan * 0.5);
+        bodyGeo.rotateY(-Math.PI / 2);
 
-        const roof = addEdges(new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, 0.42, d + 0.8), matRoof));
-        roof.position.set(0, h + 0.32, 0.1);
-        roof.rotation.z = -0.11;
-        shop.add(roof);
+        const body = addEdges(new THREE.Mesh(bodyGeo, wallMat));
+        group.add(body);
 
-        const shutter = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.75, 0.16), matShutter));
-        shutter.position.set(0.7, 1.375, d * 0.5 + 0.06);
-        shop.add(shutter);
+        // Warm wood wainscot along bottom facade
+        const wainscot = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.06, 1.08, 0.10), matCedarWood));
+        wainscot.position.set(0, 0.54, halfD + 0.04);
+        group.add(wainscot);
 
-        const awning = addEdges(new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.16, 1.15), matCorrugated));
-        awning.position.set(0.7, 2.95, d * 0.5 + 0.55);
-        awning.rotation.x = 0.24;
-        shop.add(awning);
+        // Overhanging tiled roof with tile ribs
+        const slopeLen = Math.hypot(depthSpan, slopeBackToFront) + 1.15;
+        const roof = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.62, 0.22, slopeLen), roofMat));
+        roof.position.set(0, (hFront + hBack) * 0.5 + 0.08, 0.22);
+        roof.rotation.x = Math.atan2(slopeBackToFront, depthSpan);
+        group.add(roof);
 
-        const signFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.65, 0.12), matPlaster));
-        signFrame.position.set(-2.35, 1.65, d * 0.5 + 0.06);
-        shop.add(signFrame);
-
-        addPorchLantern(shop, -1.45, 2.65, d * 0.5 + 0.34);
-
-        addMultiPaneWindow(shop, {
-          x: -1.65, y: 4.95, z: d * 0.5,
-          w: 1.75, h: 1.35, axis: 'z', dir: 1, forceLit: true
-        });
-        addMultiPaneWindow(shop, {
-          x: 1.65, y: 4.95, z: d * 0.5,
-          w: 1.75, h: 1.35, axis: 'z', dir: 1, forceLit: true
-        });
-
-        const ac = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.58, 0.45), matPlaster));
-        ac.position.set(3.0, 0.42, d * 0.5 + 0.24);
-        shop.add(ac);
-
-        world.add(shop);
-        registerBox(shop, buildingBoxes, 0.0);
-
-        const tallHouse = new THREE.Group();
-        tallHouse.position.set(-7.6, 0, -56.2);
-        const tw = 7.4, th = 8.8, td = 8.2;
-
-        const tBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), matClapboard));
-        tBody.position.y = th * 0.5;
-        tallHouse.add(tBody);
-
-        const tRoofGeo = new THREE.ConeGeometry(5.9, 2.6, 4);
-        tRoofGeo.rotateY(Math.PI / 4);
-        const tRoof = addEdges(new THREE.Mesh(tRoofGeo, matRoof));
-        tRoof.position.y = th + 1.28;
-        tRoof.scale.set(0.98, 1, 1.06);
-        tallHouse.add(tRoof);
-
-        addMultiPaneWindow(tallHouse, {
-          x: 1.4, y: 6.4, z: td * 0.5,
-          w: 1.8, h: 1.3, axis: 'z', dir: 1, forceLit: true
-        });
-        addMultiPaneWindow(tallHouse, {
-          x: -1.5, y: 6.4, z: td * 0.5,
-          w: 1.5, h: 1.3, axis: 'z', dir: 1, forceLit: false
-        });
-        addMultiPaneWindow(tallHouse, {
-          x: 1.2, y: 2.5, z: td * 0.5,
-          w: 1.7, h: 1.35, axis: 'z', dir: 1, forceLit: true
+        const faceZ = halfD;
+        const doorX = -frontSpan * 0.20;
+        addMultiPaneWindow(group, {
+          x: doorX, y: 1.15, z: faceZ,
+          w: 1.55, h: 2.02, axis: 'z', dir: 1, isShoji: true, forceLit: true
         });
 
-        world.add(tallHouse);
-        registerBox(tallHouse, buildingBoxes, 0.0);
+        if (hasAwning) {
+          const awning = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan * 0.72, 0.14, 0.92), norenMat));
+          awning.position.set(0, 2.52, faceZ + 0.46);
+          awning.rotation.x = 0.30;
+          group.add(awning);
+        } else {
+          // Warm noren flaps
+          [-0.48, 0.48].forEach((nx) => {
+            const flap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.58, 0.04), norenMat));
+            flap.position.set(doorX + nx, 2.06, faceZ + 0.22);
+            group.add(flap);
+          });
+        }
 
-        const cat = new THREE.Group();
-        cat.position.set(-2.25, 0.02, -52.3);
-        cat.rotation.y = 0.28;
+        addPorchLantern(group, doorX + 1.18, 2.06, faceZ + 0.34, 'cream');
 
-        const catBody = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.56, 6), solidInkMat);
-        catBody.position.y = 0.28;
-        cat.add(catBody);
-
-        const catHead = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), solidInkMat);
-        catHead.position.set(0, 0.62, 0.04);
-        cat.add(catHead);
-
-        [-0.09, 0.09].forEach((ex) => {
-          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 4), solidInkMat);
-          ear.position.set(ex, 0.78, 0.03);
-          ear.rotation.z = -ex * 1.4;
-          cat.add(ear);
+        addMultiPaneWindow(group, {
+          x: frontSpan * 0.22, y: 1.62, z: faceZ,
+          w: 1.75, h: 1.18, axis: 'z', dir: 1, isShoji: false
         });
 
-        [-0.055, 0.055].forEach((ex) => {
-          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.028, 0.02), catEyeMat);
-          eye.position.set(ex, 0.64, 0.195);
-          cat.add(eye);
-        });
+        // Cozy wooden bench outside
+        const bench = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.42, 0.40), matCedarWood));
+        bench.position.set(frontSpan * 0.22, 0.35, faceZ + 0.32);
+        group.add(bench);
 
-        const tailCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0, 0.08, -0.18),
-          new THREE.Vector3(0.22, 0.12, -0.26),
-          new THREE.Vector3(0.32, 0.28, -0.14),
-          new THREE.Vector3(0.26, 0.44, -0.05)
-        ]);
-        const tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 10, 0.032, 5, false), solidInkMat);
-        cat.add(tail);
+        addPottedShrub(group, -frontSpan * 0.40, 0.14, faceZ + 0.36, 0.88);
+        if (signKanji) {
+          addStandingSignboard(group, frontSpan * 0.40, 0.14, faceZ + 0.42, signKanji, 0.12);
+        }
 
-        world.add(cat);
+        world.add(group);
+        registerBox(group, buildingBoxes, 0.0);
       }
 
-      createDestinationShopHouse();
+      // Warm Cozy Ramen Corner Stall (upgraded timber, lanterns, warm noren)
+      function createRamenShop({ xCenter, zCenter, rotY }) {
+        const group = new THREE.Group();
+        group.position.set(xCenter, 0, zCenter);
+        group.rotation.y = rotY;
 
-      // 8. UTILITY POLES (DENCHU), STREET LIGHTING & SAGGING POWER LINES
+        const frontSpan = 8.8;
+        const depthSpan = 5.4;
+        const height = 3.55;
+        const faceZ = depthSpan * 0.5;
+        const floorH = 0.16;
+
+        const floor = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan, floorH, depthSpan), matStone));
+        floor.position.set(0, floorH * 0.5, 0);
+        group.add(floor);
+
+        const backWall = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan, height, 0.26), matPlasterWarm));
+        backWall.position.set(0, floorH + height * 0.5, -faceZ + 0.13);
+        group.add(backWall);
+
+        [-frontSpan * 0.5 + 0.12, frontSpan * 0.5 - 0.12].forEach((sx) => {
+          const sideWall = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.22, height, depthSpan - 0.56), matCedarWood));
+          sideWall.position.set(sx, floorH + height * 0.5, -0.01);
+          group.add(sideWall);
+
+          const post = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.28, height, 0.28), matDarkWood));
+          post.position.set(sx, floorH + height * 0.5, faceZ - 0.14);
+          group.add(post);
+        });
+
+        const backCounter = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan - 1.2, 0.88, 0.72), matRamenInterior));
+        backCounter.position.set(0, floorH + 0.44, -faceZ + 0.72);
+        group.add(backCounter);
+
+        const shelf = addEdges(new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.1, 0.42), matRamenCounter));
+        shelf.position.set(0, floorH + 1.85, -faceZ + 0.46);
+        group.add(shelf);
+
+        const interiorGlow = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 2.0), matWarmWinGlow);
+        interiorGlow.position.set(0, floorH + 1.65, -faceZ + 0.35);
+        interiorGlow.userData.nightStatic = true;
+        group.add(interiorGlow);
+
+        const counterBase = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan - 1.2, 0.82, 0.66), matRamenInterior));
+        counterBase.position.set(0, floorH + 0.41, faceZ - 0.85);
+        group.add(counterBase);
+
+        const counterTop = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan - 0.9, 0.12, 0.92), matRamenCounter));
+        counterTop.position.set(0, floorH + 0.88, faceZ - 0.82);
+        group.add(counterTop);
+
+        [-2.7, -0.95, 0.85, 2.6].forEach((sx, idx) => {
+          const stoolZ = faceZ - 0.18;
+          if (idx === 2) {
+            const woodBase = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.52, 0.32), matRamenCounter));
+            woodBase.position.set(sx, floorH + 0.26, stoolZ);
+            group.add(woodBase);
+            const woodSeat = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.44), matRamenCounter));
+            woodSeat.position.set(sx, floorH + 0.56, stoolZ);
+            group.add(woodSeat);
+          } else {
+            const leg = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.52, 8), matDarkWood), 30);
+            leg.position.set(sx, floorH + 0.26, stoolZ);
+            group.add(leg);
+            const seat = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.09, 10), matNorenRed), 30);
+            seat.position.set(sx, floorH + 0.565, stoolZ);
+            group.add(seat);
+          }
+        });
+
+        // Tiled eaves roof overhanging the front
+        const roofGroup = new THREE.Group();
+        roofGroup.position.set(0, floorH + height + 0.26, 0.16);
+        roofGroup.rotation.x = 0.20;
+
+        const roofDeck = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.9, 0.22, depthSpan + 1.55), matRoof));
+        roofGroup.add(roofDeck);
+
+        const ridge = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.96, 0.18, 0.32), matRoof));
+        ridge.position.set(0, 0.20, -(depthSpan + 1.1) * 0.48);
+        roofGroup.add(ridge);
+
+        for (let rx = -3.7; rx <= 3.71; rx += 1.48) {
+          const rib = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, depthSpan + 1.5), matRoof));
+          rib.position.set(rx, 0.15, 0);
+          roofGroup.add(rib);
+        }
+        group.add(roofGroup);
+
+        // Noren curtain rod + 4 warm persimmon-red noren panels
+        const rod = new THREE.Mesh(new THREE.BoxGeometry(frontSpan - 0.8, 0.05, 0.05), solidInkMat);
+        rod.position.set(0, floorH + 3.0, faceZ - 0.06);
+        group.add(rod);
+
+        [-2.70, -0.90, 0.90, 2.70].forEach((nx) => {
+          const flap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.40, 0.64, 0.05), matNorenRed));
+          flap.position.set(nx, floorH + 2.64, faceZ - 0.06);
+          group.add(flap);
+        });
+
+        // Warm round yellow & orange cylindrical chōchin lanterns
+        [-3.65, 3.65].forEach((lx) => {
+          const lg = new THREE.Group();
+          lg.position.set(lx, floorH + 2.34, faceZ + 0.18);
+          const sphere = addEdges(new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), matLanternYellow), 32);
+          lg.add(sphere);
+          const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), matLanternGlow);
+          glow.position.z = 0.18;
+          glow.userData.nightStatic = true;
+          lg.add(glow);
+          group.add(lg);
+        });
+
+        [-1.80, 1.80].forEach((lx) => {
+          const lg = new THREE.Group();
+          lg.position.set(lx, floorH + 2.20, faceZ - 0.22);
+          const cyl = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.46, 10), matLanternOrange), 32);
+          lg.add(cyl);
+          const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 1.65), matLanternGlow);
+          glow.position.z = 0.16;
+          glow.userData.nightStatic = true;
+          lg.add(glow);
+          group.add(lg);
+        });
+
+        [-1.35, 1.35].forEach((px) => {
+          const post = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.58, 0.18), matDarkWood));
+          post.position.set(px, floorH + height + 0.62, 0.35);
+          group.add(post);
+        });
+
+        const signFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.12, 0.18), matDarkWood));
+        signFrame.position.set(0, floorH + height + 1.33, 0.35);
+        group.add(signFrame);
+
+        const signMat = new THREE.MeshBasicMaterial({ map: ramenSignTexDay });
+        const signFace = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 0.96), signMat);
+        signFace.position.set(0, floorH + height + 1.33, 0.45);
+        group.add(signFace);
+        themedSignMats.push({
+          mat: signMat,
+          dayTex: ramenSignTexDay,
+          nightTex: null,
+          getNightTex: () => createRamenSignTex(true)
+        });
+
+        const signGlow = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 1.8), matWarmWinGlow);
+        signGlow.position.set(0, floorH + height + 1.33, 0.52);
+        signGlow.userData.nightStatic = true;
+        group.add(signGlow);
+
+        world.add(group);
+        registerBox(group, buildingBoxes, 0.0);
+      }
+
+      // Warm Showa Neighborhood Combini (24H Mart)
+      function createCombini({ xCenter, zCenter, rotY }) {
+        const group = new THREE.Group();
+        group.position.set(xCenter, 0, zCenter);
+        group.rotation.y = rotY;
+
+        const frontSpan = 7.6;
+        const depthSpan = 6.2;
+        const height = 3.9;
+        const faceZ = depthSpan * 0.5;
+
+        const body = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan, height, depthSpan), matPlaster));
+        body.position.y = height * 0.5;
+        group.add(body);
+
+        const roof = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.38, 0.24, depthSpan + 0.38), matRoof));
+        roof.position.y = height + 0.12;
+        group.add(roof);
+
+        const stripeY = [3.52, 3.28, 3.04];
+        const stripeMats = [matCombiniOrange, matCombiniGreen, matCombiniBlue];
+        for (let i = 0; i < 3; i++) {
+          const band = addEdges(new THREE.Mesh(new THREE.BoxGeometry(frontSpan + 0.1, 0.2, 0.14), stripeMats[i]));
+          band.position.set(0, stripeY[i], faceZ + 0.06);
+          group.add(band);
+        }
+
+        const badgeBack = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.68, 0.10), matDarkWood));
+        badgeBack.position.set(0, 3.28, faceZ + 0.18);
+        group.add(badgeBack);
+        const badgeMat = new THREE.MeshBasicMaterial({ map: combiniBadgeTexDay });
+        const badgeFace = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.58), badgeMat);
+        badgeFace.position.set(0, 3.28, faceZ + 0.24);
+        group.add(badgeFace);
+        themedSignMats.push({
+          mat: badgeMat,
+          dayTex: combiniBadgeTexDay,
+          nightTex: null,
+          getNightTex: () => createCombiniBadgeTex(true)
+        });
+
+        const winFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.45, 2.0, 0.12), matDarkWood));
+        winFrame.position.set(1.45, 1.34, faceZ + 0.05);
+        group.add(winFrame);
+
+        const glassMat = new THREE.MeshBasicMaterial({ map: combiniGlassTexDay });
+        const glassFace = new THREE.Mesh(new THREE.PlaneGeometry(3.26, 1.82), glassMat);
+        glassFace.position.set(1.45, 1.34, faceZ + 0.12);
+        group.add(glassFace);
+        themedSignMats.push({
+          mat: glassMat,
+          dayTex: combiniGlassTexDay,
+          nightTex: null,
+          getNightTex: () => createCombiniGlassTex(true)
+        });
+
+        const glassGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.1, 2.4), matWarmWinGlow);
+        glassGlow.position.set(1.45, 1.34, faceZ + 0.18);
+        glassGlow.userData.nightStatic = true;
+        group.add(glassGlow);
+
+        const doorFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.20, 0.12), matDarkWood));
+        doorFrame.position.set(-1.35, 1.10, faceZ + 0.05);
+        group.add(doorFrame);
+
+        const doorMat = new THREE.MeshBasicMaterial({ map: combiniDoorTexDay });
+        const doorFace = new THREE.Mesh(new THREE.PlaneGeometry(1.60, 2.04), doorMat);
+        doorFace.position.set(-1.35, 1.10, faceZ + 0.12);
+        group.add(doorFace);
+        themedSignMats.push({
+          mat: doorMat,
+          dayTex: combiniDoorTexDay,
+          nightTex: null,
+          getNightTex: () => createCombiniDoorTex(true)
+        });
+
+        const doorDivider = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.06, 0.05), solidInkMat);
+        doorDivider.position.set(-1.35, 1.10, faceZ + 0.14);
+        group.add(doorDivider);
+
+        addVendingMachine(group, { x: -3.02, y: 0.144, z: faceZ + 0.36, rotY: 0 });
+
+        world.add(group);
+        registerBox(group, buildingBoxes, 0.0);
+      }
+
+      // TIGHT, LAYERED COZY JAPANESE STREETWALL (Both Sides, z = +58 down to -48)
+      const buildingSlots = [
+        // LEFT SIDE (side = -1, facing +X -> rotY = +PI/2)
+        { type: 'machiya', z: 53.5, side: -1, depthSpan: 6.2, frontSpan: 8.2, height: 6.2, upperMat: matPlaster, roofMat: matRoof, norenMat: matNorenIndigo, hasSudare: true, signKanji: '茶房', standingSign: '抹茶' },
+        { type: 'small',   z: 44.6, side: -1, depthSpan: 5.8, frontSpan: 7.4, height: 3.35, wallMat: matPlasterWarm, roofMat: matTerracottaRoof, norenMat: matNorenRed, signKanji: '古本' },
+        // (sakura pocket around z = 36.8)
+        { type: 'machiya', z: 28.6, side: -1, depthSpan: 6.2, frontSpan: 8.4, height: 6.0, upperMat: matPlasterWarm, roofMat: matRoof, norenMat: matNorenCream, hasSudare: true, signKanji: '喫茶', hasBicycle: true },
+        { type: 'combini', z: 19.6, side: -1, depthSpan: 6.2 },
+        // (sakura pocket around z = 11.8)
+        { type: 'machiya', z: 3.4,  side: -1, depthSpan: 6.2, frontSpan: 8.4, height: 6.4, upperMat: matClapboard, roofMat: matRoof, norenMat: matNorenIndigo, hasSudare: false, signKanji: '和菓子', standingSign: '団子' },
+        { type: 'small',   z: -5.8, side: -1, depthSpan: 5.8, frontSpan: 7.8, height: 3.45, wallMat: matPlaster, roofMat: matRoof, norenMat: matNorenRed, signKanji: '珈琲', hasAwning: true },
+        { type: 'machiya', z: -15.2, side: -1, depthSpan: 6.0, frontSpan: 7.6, height: 5.9, upperMat: matPlasterWarm, roofMat: matTerracottaRoof, norenMat: matNorenIndigo, hasSudare: true, signKanji: '酒処', lanternColor: 'red' },
+        // (FUMIKIRI RAILWAY CROSSING CORRIDOR z = -28.0 .. -21.0)
+        { type: 'machiya', z: -33.8, side: -1, depthSpan: 6.2, frontSpan: 7.8, height: 6.1, upperMat: matPlaster, roofMat: matRoof, norenMat: matNorenRed, hasSudare: true, signKanji: 'そば' },
+        { type: 'small',   z: -42.6, side: -1, depthSpan: 5.8, frontSpan: 7.4, height: 3.35, wallMat: matPlasterWarm, roofMat: matRoof, norenMat: matNorenIndigo, signKanji: '茶寮' },
+
+        // RIGHT SIDE (side = +1, facing -X -> rotY = -PI/2)
+        { type: 'small',   z: 54.0, side: 1, depthSpan: 5.8, frontSpan: 7.8, height: 3.40, wallMat: matPlasterWarm, roofMat: matRoof, norenMat: matNorenIndigo, signKanji: '花屋', hasAwning: true },
+        { type: 'machiya', z: 44.8, side: 1, depthSpan: 6.2, frontSpan: 8.4, height: 6.3, upperMat: matPlaster, roofMat: matRoof, norenMat: matNorenRed, hasSudare: true, signKanji: '清月', standingSign: '甘味' },
+        // (sakura weeping pocket around z = 36.8)
+        { type: 'machiya', z: 29.0, side: 1, depthSpan: 6.2, frontSpan: 8.6, height: 6.1, upperMat: matPlaster, roofMat: matRoof, norenMat: matNorenIndigo, hasSudare: true, signKanji: null, horizontalSign: '藤原豆腐店', hasBicycle: true },
+        // (sakura pocket around z = 20.6)
+        { type: 'ramen',   z: 12.2, side: 1, depthSpan: 5.4 },
+        { type: 'machiya', z: 2.6,  side: 1, depthSpan: 6.2, frontSpan: 8.0, height: 6.2, upperMat: matPlasterWarm, roofMat: matTerracottaRoof, norenMat: matNorenCream, hasSudare: true, signKanji: '書店', standingSign: '文庫' },
+        // (sakura pocket around z = -6.4)
+        { type: 'machiya', z: -15.0, side: 1, depthSpan: 6.0, frontSpan: 8.0, height: 5.9, upperMat: matClapboard, roofMat: matRoof, norenMat: matNorenRed, hasSudare: false, signKanji: '居酒屋', lanternColor: 'red', hasBicycle: true },
+        // (FUMIKIRI RAILWAY CROSSING CORRIDOR z = -28.0 .. -21.0)
+        { type: 'machiya', z: -34.0, side: 1, depthSpan: 6.2, frontSpan: 8.0, height: 6.2, upperMat: matPlasterWarm, roofMat: matRoof, norenMat: matNorenIndigo, hasSudare: true, signKanji: '工藝' }
+      ];
+
+      buildingSlots.forEach((slot) => {
+        const xCenter = slot.side * (5.05 + slot.depthSpan * 0.5);
+        const rotY = slot.side < 0 ? Math.PI / 2 : -Math.PI / 2;
+        if (slot.type === 'machiya') {
+          createMachiyaShop({ ...slot, xCenter, zCenter: slot.z, rotY });
+        } else if (slot.type === 'small') {
+          createSmallMachiya({ ...slot, xCenter, zCenter: slot.z, rotY });
+        } else if (slot.type === 'ramen') {
+          createRamenShop({ xCenter, zCenter: slot.z, rotY });
+        } else if (slot.type === 'combini') {
+          createCombini({ xCenter, zCenter: slot.z, rotY });
+        }
+      });
+
+      // 7E. DESTINATION PLAZA (Harmonized Warm Pokécenter + Machiya Flanks + Porygon + Black Cat)
+      function createPokecenterAndDestination() {
+        const apron = addEdges(new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.14, 6.2), matCleanCurb), 35);
+        apron.position.set(0, 0.07, -51.3);
+        world.add(apron);
+
+        const pc = new THREE.Group();
+        pc.position.set(0.0, 0, -57.6);
+
+        const w = 9.4;
+        const plinthH = 0.30;
+        const bodyH = 4.05;
+        const roofBaseY = plinthH + bodyH;
+        const d = 7.2;
+        const chamfer = 1.25;
+        const faceZ = d * 0.5;
+
+        function makeChamferedPrismGeo(width, depth, cham, heightVal) {
+          const hw = width * 0.5;
+          const hd = depth * 0.5;
+          const shape = new THREE.Shape();
+          shape.moveTo(-hw, hd);
+          shape.lineTo(hw, hd);
+          shape.lineTo(hw, -hd + cham);
+          shape.lineTo(hw - cham, -hd);
+          shape.lineTo(-hw + cham, -hd);
+          shape.lineTo(-hw, -hd + cham);
+          shape.closePath();
+          const g = normalizeGeoUVs(new THREE.ExtrudeGeometry(shape, { depth: heightVal, bevelEnabled: false }));
+          g.rotateX(-Math.PI / 2);
+          return g;
+        }
+
+        const plinth = addEdges(new THREE.Mesh(makeChamferedPrismGeo(w + 0.26, d + 0.26, chamfer + 0.06, plinthH), matStoneWall));
+        pc.add(plinth);
+
+        const body = addEdges(new THREE.Mesh(makeChamferedPrismGeo(w, d, chamfer, bodyH), matPokecenterWall));
+        body.position.y = plinthH;
+        pc.add(body);
+
+        const roofEave = addEdges(new THREE.Mesh(makeChamferedPrismGeo(w + 0.56, d + 0.56, chamfer + 0.16, 0.32), matPokecenterRoof));
+        roofEave.position.y = roofBaseY;
+        pc.add(roofEave);
+
+        const roofBand = addEdges(new THREE.Mesh(makeChamferedPrismGeo(w + 0.14, d + 0.14, chamfer + 0.04, 1.05), matPokecenterRoof));
+        roofBand.position.y = roofBaseY + 0.32;
+        pc.add(roofBand);
+
+        const archR = 2.22;
+        const archShape = new THREE.Shape();
+        archShape.absarc(0, 0, archR, 0, Math.PI, false);
+        archShape.closePath();
+        const archGeo = normalizeGeoUVs(new THREE.ExtrudeGeometry(archShape, {
+          depth: d + 0.16,
+          curveSegments: 10,
+          bevelEnabled: false
+        }));
+        archGeo.translate(0, 0, -(d + 0.16) * 0.5);
+        const roofArch = addEdges(new THREE.Mesh(archGeo, matPokecenterArch), 28);
+        roofArch.position.y = roofBaseY + 0.92;
+        pc.add(roofArch);
+
+        [-1.65, 1.65].forEach((wx) => {
+          const wing = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.22, 0.10), matPokecenterWall));
+          wing.position.set(wx, roofBaseY + 0.84, faceZ + 0.14);
+          pc.add(wing);
+        });
+
+        const entryStep = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 0.42), matStone));
+        entryStep.position.set(0, 0.22, faceZ + 0.26);
+        pc.add(entryStep);
+
+        const doorFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(2.85, 2.16, 0.16), matDarkWood));
+        doorFrame.position.set(0, plinthH + 1.08, faceZ + 0.10);
+        pc.add(doorFrame);
+
+        const pcDoorMat = new THREE.MeshBasicMaterial({ map: pokecenterDoorTexDay });
+        const pcDoorFace = new THREE.Mesh(new THREE.PlaneGeometry(2.64, 1.98), pcDoorMat);
+        pcDoorFace.position.set(0, plinthH + 1.08, faceZ + 0.19);
+        pc.add(pcDoorFace);
+        themedSignMats.push({
+          mat: pcDoorMat,
+          dayTex: pokecenterDoorTexDay,
+          nightTex: null,
+          getNightTex: () => createPokecenterDoorTex(true)
+        });
+
+        const pcDoorGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.9), matWarmWinGlow);
+        pcDoorGlow.position.set(0, plinthH + 1.15, faceZ + 0.27);
+        pcDoorGlow.userData.nightStatic = true;
+        pc.add(pcDoorGlow);
+
+        const canopy = addEdges(new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.20, 0.92), matPokecenterRoof));
+        canopy.position.set(0, plinthH + 2.26, faceZ + 0.44);
+        pc.add(canopy);
+
+        const emblemMount = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.74, 0.12, 24), matDarkWood), 30);
+        emblemMount.rotation.x = Math.PI / 2;
+        emblemMount.position.set(0, roofBaseY + 0.84, faceZ + 0.16);
+        pc.add(emblemMount);
+
+        const emblemMat = new THREE.MeshBasicMaterial({ map: pokeballTexDay, transparent: true });
+        const emblemFace = new THREE.Mesh(new THREE.CircleGeometry(0.68, 32), emblemMat);
+        emblemFace.position.set(0, roofBaseY + 0.84, faceZ + 0.23);
+        pc.add(emblemFace);
+        themedSignMats.push({
+          mat: emblemMat,
+          dayTex: pokeballTexDay,
+          nightTex: null,
+          getNightTex: () => createPokeballEmblemTex(true)
+        });
+
+        const pcSignFrame = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.86, 0.10), matDarkWood));
+        pcSignFrame.position.set(2.48, plinthH + 1.72, faceZ + 0.06);
+        pc.add(pcSignFrame);
+
+        const pcSignMat = new THREE.MeshBasicMaterial({ map: pokecenterPCSignTexDay });
+        const pcSignFace = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.74), pcSignMat);
+        pcSignFace.position.set(2.48, plinthH + 1.72, faceZ + 0.12);
+        pc.add(pcSignFace);
+        themedSignMats.push({
+          mat: pcSignMat,
+          dayTex: pokecenterPCSignTexDay,
+          nightTex: null,
+          getNightTex: () => createPokecenterPCSignTex(true)
+        });
+
+        addMultiPaneWindow(pc, {
+          x: -2.48, y: plinthH + 1.72, z: faceZ,
+          w: 1.48, h: 1.15, axis: 'z', dir: 1, forceLit: true, isShoji: true
+        });
+
+        addPorchLantern(pc, -1.85, plinthH + 2.0, faceZ + 0.34, 'cream');
+        addPorchLantern(pc, 1.85, plinthH + 2.0, faceZ + 0.34, 'cream');
+
+        world.add(pc);
+        registerBox(pc, buildingBoxes, 0.0);
+
+        // Flanking warm Machiya townhouses on left & right of plaza (clear ~1.3m alley gap from Pokécenter eaves at x = ±4.98)
+        createMachiyaShop({
+          xCenter: -10.2,
+          zCenter: -56.6,
+          rotY: 0,
+          frontSpan: 7.0,
+          depthSpan: 6.4,
+          height: 6.8,
+          upperMat: matPlasterWarm,
+          roofMat: matRoof,
+          norenMat: matNorenIndigo,
+          hasSudare: true,
+          signKanji: '道場'
+        });
+
+        createSmallMachiya({
+          xCenter: 9.6,
+          zCenter: -57.0,
+          rotY: 0,
+          frontSpan: 6.0,
+          depthSpan: 5.2,
+          height: 3.5,
+          wallMat: matPlaster,
+          roofMat: matTerracottaRoof,
+          norenMat: matNorenRed,
+          signKanji: '茶屋'
+        });
+
+        // Warm festive hanging chōchin lantern string anchored cleanly between two dark-timber plaza poles
+        const lanternPoleX = 4.58;
+        const lanternPoleZ = -45.5;
+        const lanternAnchorY = 5.45;
+        [-lanternPoleX, lanternPoleX].forEach((px) => {
+          const pGroup = new THREE.Group();
+          pGroup.position.set(px, 0.14, lanternPoleZ);
+
+          const plinth = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.42), matStoneWall), 30);
+          plinth.position.y = 0.22;
+          pGroup.add(plinth);
+
+          const pole = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.65, 0.18), matDarkWood), 30);
+          pole.position.y = 2.825;
+          pGroup.add(pole);
+
+          // Small decorative Kyoto roofed cap + mounting collar at anchor height
+          const cap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.12, 0.40), matRoof), 30);
+          cap.position.y = 5.68;
+          pGroup.add(cap);
+
+          const collar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.28), matCedarWood), 30);
+          collar.position.y = lanternAnchorY - 0.14;
+          pGroup.add(collar);
+
+          world.add(pGroup);
+        });
+
+        const stringCurve = new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(-lanternPoleX, lanternAnchorY, lanternPoleZ),
+          new THREE.Vector3(0, 4.75, lanternPoleZ),
+          new THREE.Vector3(lanternPoleX, lanternAnchorY, lanternPoleZ)
+        );
+        world.add(new THREE.Mesh(new THREE.TubeGeometry(stringCurve, 18, 0.018, 5, false), solidInkMat));
+        for (let i = 1; i <= 7; i++) {
+          const pt = stringCurve.getPoint(i / 8);
+          addPorchLantern(world, pt.x, pt.y - 0.24, pt.z, i % 2 === 0 ? 'red' : 'cream');
+        }
+
+        // Porygon outside the Pokécenter (deferred WebP/PNG load)
+        const PORYGON_HEIGHT = 1.70;
+        const PORYGON_POS_X = 3.22;
+        const PORYGON_POS_Z = -52.4;
+
+        const porygonGeo = new THREE.PlaneGeometry(1, 1);
+        porygonGeo.translate(0, 0.5, 0);
+
+        const porygonMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uMap: { value: null },
+            uAmbientTint: sharedUniforms.uAmbientTint,
+            uShadowTint: sharedUniforms.uShadowTint,
+            uInkColor: sharedUniforms.uInkColor,
+            uFogColor: sharedUniforms.uFogColor,
+            uFogDensitySq: sharedUniforms.uFogDensitySq,
+            uNightFactor: sharedUniforms.uNightFactor,
+            uTime: sharedUniforms.uTime
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            varying float vFogDepth;
+            void main() {
+              vUv = uv;
+              vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+              vFogDepth = -mvPos.z;
+              gl_Position = projectionMatrix * mvPos;
+            }
+          `,
+          fragmentShader: `
+            uniform sampler2D uMap;
+            uniform vec3 uAmbientTint;
+            uniform vec3 uShadowTint;
+            uniform vec3 uInkColor;
+            uniform vec3 uFogColor;
+            uniform float uFogDensitySq;
+            uniform float uNightFactor;
+            uniform float uTime;
+
+            varying vec2 vUv;
+            varying float vFogDepth;
+
+            ${halftoneGLSL}
+
+            void main() {
+              vec4 tex = texture2D(uMap, vUv);
+              if (tex.a < 0.08) discard;
+
+              float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+              vec3 desaturated = mix(vec3(luma), tex.rgb, mix(0.54, 0.80, uNightFactor));
+              vec3 litCol = desaturated * mix(vec3(1.0), uAmbientTint, mix(0.45, 0.84, uNightFactor));
+
+              float shadeAmt = smoothstep(0.80, 0.22, luma) * mix(0.60, 0.90, uNightFactor);
+              float dotMask = screenHalftone(4.8, shadeAmt * 0.48);
+
+              vec3 shadowTone = mix(litCol, uShadowTint, mix(0.44, 0.72, uNightFactor));
+              vec3 col = mix(litCol, shadowTone, dotMask * 0.78);
+
+              if (luma < 0.18) {
+                col = mix(col, uInkColor, 0.46);
+              }
+
+              if (uNightFactor > 0.5) {
+                float bottomBounce = smoothstep(0.58, 0.0, vUv.y);
+                float sideRim = smoothstep(0.26, 0.48, abs(vUv.x - 0.5)) * smoothstep(0.14, 0.86, vUv.y);
+                float topRim = smoothstep(0.72, 0.98, vUv.y);
+                float pulse = 0.92 + 0.08 * sin(uTime * 1.8);
+                col += vec3(0.16, 0.11, 0.08) * bottomBounce * uNightFactor * pulse;
+                col += vec3(0.10, 0.18, 0.24) * sideRim * uNightFactor;
+                col += vec3(0.14, 0.08, 0.18) * topRim * uNightFactor;
+              }
+
+              float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+              col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+              gl_FragColor = vec4(col, tex.a);
+            }
+          `,
+          transparent: true,
+          side: THREE.DoubleSide
+        });
+
+        const porygonMesh = new THREE.Mesh(porygonGeo, porygonMat);
+        porygonMesh.position.set(PORYGON_POS_X, 0.145, PORYGON_POS_Z);
+        porygonMesh.rotation.y = -0.22;
+        porygonMesh.scale.set(PORYGON_HEIGHT / 1.05, PORYGON_HEIGHT, 1);
+        porygonMesh.visible = false;
+        porygonMesh.userData.dynamic = true;
+        world.add(porygonMesh);
+
+        const porygonShadowMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uInkColor: sharedUniforms.uInkColor,
+            uFogColor: sharedUniforms.uFogColor,
+            uFogDensitySq: sharedUniforms.uFogDensitySq
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            varying float vFogDepth;
+            void main() {
+              vUv = uv;
+              vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+              vFogDepth = -mvPos.z;
+              gl_Position = projectionMatrix * mvPos;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uInkColor;
+            uniform vec3 uFogColor;
+            uniform float uFogDensitySq;
+            varying vec2 vUv;
+            varying float vFogDepth;
+
+            ${halftoneGLSL}
+
+            void main() {
+              float r = length((vUv - 0.5) * 2.0);
+              if (r > 1.0) discard;
+              float falloff = pow(1.0 - r, 1.6);
+              float dotMask = screenHalftone(4.8, falloff * 0.55);
+              float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+              vec3 col = mix(uInkColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
+              gl_FragColor = vec4(col, falloff * mix(0.28, 0.42, dotMask));
+            }
+          `,
+          transparent: true,
+          depthWrite: false
+        });
+        const porygonShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.85), porygonShadowMat);
+        porygonShadow.rotation.x = -Math.PI / 2;
+        porygonShadow.position.set(PORYGON_POS_X, 0.147, PORYGON_POS_Z);
+        porygonShadow.visible = false;
+        porygonShadow.userData.dynamic = true;
+        world.add(porygonShadow);
+
+        triggerPorygonLoadFn = () => {
+          if (porygonLoadStarted || isDisposedRef.current) return;
+          porygonLoadStarted = true;
+          const texLoader = new THREE.TextureLoader();
+          const onPorygonLoaded = (tex) => {
+            if (isDisposedRef.current) {
+              tex.dispose();
+              return;
+            }
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+            porygonMat.uniforms.uMap.value = tex;
+            if (tex.image && tex.image.width && tex.image.height) {
+              const aspect = tex.image.width / tex.image.height;
+              porygonMesh.scale.set(PORYGON_HEIGHT * aspect, PORYGON_HEIGHT, 1);
+              porygonShadow.scale.set(Math.max(0.85, aspect), 1, 1);
+            }
+            porygonMesh.visible = true;
+            porygonShadow.visible = true;
+          };
+          texLoader.load(
+            '/porygon.webp',
+            onPorygonLoaded,
+            undefined,
+            () => {
+              if (isDisposedRef.current) return;
+              texLoader.load('/porygon.png', onPorygonLoaded);
+            }
+          );
+
+          // Load Team Rocket cutout alongside Porygon
+          texLoader.load('/characters/team-rocket.png', (tex) => {
+            if (isDisposedRef.current) {
+              tex.dispose();
+              return;
+            }
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+            rocketMat.uniforms.uMap.value = tex;
+            if (tex.image && tex.image.width && tex.image.height) {
+              const aspect = tex.image.width / tex.image.height;
+              rocketMesh.scale.set(ROCKET_HEIGHT * aspect, ROCKET_HEIGHT, 1);
+              rocketShadow.scale.set(Math.max(1.1, aspect * 1.15), 1, 1);
+            }
+            rocketMesh.visible = true;
+            rocketShadow.visible = true;
+          });
+        };
+
+        // Team Rocket (Jessie, James & Meowth) on the left of the Pokécenter apron (replaces the black cat!)
+        const ROCKET_HEIGHT = 2.15;
+        const ROCKET_POS_X = -2.65;
+        const ROCKET_POS_Z = -48.6;
+
+        const rocketMat = porygonMat.clone();
+        rocketMat.uniforms = {
+          ...porygonMat.uniforms,
+          uMap: { value: null }
+        };
+
+        const rocketMesh = new THREE.Mesh(porygonGeo, rocketMat);
+        rocketMesh.position.set(ROCKET_POS_X, 0.145, ROCKET_POS_Z);
+        rocketMesh.rotation.y = 0.24;
+        rocketMesh.scale.set(ROCKET_HEIGHT * (1019 / 923), ROCKET_HEIGHT, 1);
+        rocketMesh.visible = false;
+        rocketMesh.userData.dynamic = true;
+        world.add(rocketMesh);
+
+        const rocketShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.92), porygonShadowMat);
+        rocketShadow.rotation.x = -Math.PI / 2;
+        rocketShadow.position.set(ROCKET_POS_X, 0.147, ROCKET_POS_Z);
+        rocketShadow.visible = false;
+        rocketShadow.userData.dynamic = true;
+        world.add(rocketShadow);
+      }
+
+      let porygonLoadStarted = false;
+      let porygonIdleHandle = null;
+      let porygonIdleIsRic = false;
+      let triggerPorygonLoadFn = null;
+
+      createPokecenterAndDestination();
+
+      if (typeof window.requestIdleCallback === 'function') {
+        porygonIdleIsRic = true;
+        porygonIdleHandle = window.requestIdleCallback(() => {
+          porygonIdleHandle = null;
+          if (triggerPorygonLoadFn) triggerPorygonLoadFn();
+        }, { timeout: 2200 });
+      } else {
+        porygonIdleIsRic = false;
+        porygonIdleHandle = window.setTimeout(() => {
+          porygonIdleHandle = null;
+          if (triggerPorygonLoadFn) triggerPorygonLoadFn();
+        }, 1800);
+      }
+
+      // 7F. HERO TOYOTA COROLLA AE86 (Stripped Low-Poly GLB from user's .blend!) + PARKED KEI VAN + STREET SIGNS
+      const AE86_POS = { x: 2.52, y: 0.015, z: 29.2, rotY: -0.05 };
+      const ae86Container = new THREE.Group();
+      ae86Container.position.set(AE86_POS.x, AE86_POS.y, AE86_POS.z);
+      ae86Container.rotation.y = AE86_POS.rotY;
+      ae86Container.userData.dynamic = true;
+      world.add(ae86Container);
+
+      // Halftone ground contact shadow under the AE86
+      const carShadowMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uInkColor: sharedUniforms.uInkColor,
+          uFogColor: sharedUniforms.uFogColor,
+          uFogDensitySq: sharedUniforms.uFogDensitySq
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying float vFogDepth;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vFogDepth = -mvPos.z;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uInkColor;
+          uniform vec3 uFogColor;
+          uniform float uFogDensitySq;
+          varying vec2 vUv;
+          varying float vFogDepth;
+          ${halftoneGLSL}
+          void main() {
+            vec2 p = (vUv - 0.5) * 2.0;
+            float boxDist = length(max(abs(p) - vec2(0.45, 0.62), 0.0)) / 0.42;
+            if (boxDist > 1.0) discard;
+            float falloff = pow(1.0 - boxDist, 1.45);
+            float dotMask = screenHalftone(4.8, falloff * 0.62);
+            float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
+            vec3 col = mix(uInkColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
+            gl_FragColor = vec4(col, falloff * mix(0.28, 0.50, dotMask));
+          }
+        `,
+        transparent: true,
+        depthWrite: false
+      });
+
+      const ae86Shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 4.75), carShadowMat);
+      ae86Shadow.rotation.x = -Math.PI / 2;
+      ae86Shadow.position.set(0, 0.012, 0.12);
+      ae86Container.add(ae86Shadow);
+
+      // Nighttime warm headlight glow halos + road beam pools + crimson tail light halos for the AE86!
+      [-0.56, 0.56].forEach((hx) => {
+        const hlGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), matLanternGlow);
+        hlGlow.position.set(hx, 0.62, 2.02);
+        hlGlow.visible = false;
+        ae86Container.add(hlGlow);
+        dynamicNightMeshes.push(hlGlow);
+
+        const tlGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.85), matRedBeaconGlow);
+        tlGlow.position.set(hx, 0.66, -1.96);
+        tlGlow.visible = false;
+        ae86Container.add(tlGlow);
+        dynamicNightMeshes.push(tlGlow);
+      });
+      const ae86BeamPool = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 5.2), lightPoolMat);
+      ae86BeamPool.rotation.x = -Math.PI / 2;
+      ae86BeamPool.position.set(0, 0.022, 4.35);
+      ae86BeamPool.visible = false;
+      ae86Container.add(ae86BeamPool);
+      dynamicNightMeshes.push(ae86BeamPool);
+
+      obstacleBoxes.push(new THREE.Box3(
+        new THREE.Vector3(AE86_POS.x - 1.15, 0, AE86_POS.z - 2.35),
+        new THREE.Vector3(AE86_POS.x + 1.15, 1.5, AE86_POS.z + 2.35)
+      ));
+
+      const ae86MaterialMap = {
+        ae86_paint: matAE86Paint,
+        ae86_second_paint: matAE86SecondPaint,
+        ae86_black: matAE86Black,
+        ae86_windows: matAE86Windows,
+        ae86_tire: matAE86Tire,
+        ae86_rims: matAE86Rims,
+        ae86_mirrors: matAE86Black,
+        ae86_exhaust: matAE86Exhaust,
+        ae86_plate: matAE86Plate,
+        ae86_white_lights: matAE86Headlight,
+        ae86_red_lights: matAE86Taillight,
+        ae86_orange_lights: matAE86TurnLight
+      };
+
+      const gltfLoader = new GLTFLoader();
+      gltfLoader.load('/models/ae86.glb', (gltf) => {
+        if (isDisposedRef.current) {
+          disposeSceneTree(gltf.scene);
+          return;
+        }
+        const root = gltf.scene;
+        root.updateMatrixWorld(true);
+        const invRootMatrix = new THREE.Matrix4().copy(root.matrixWorld).invert();
+        const relMatrix = new THREE.Matrix4();
+        const edgeGeos = [];
+
+        root.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const m = ae86MaterialMap[obj.name] || matAE86Black;
+          obj.material = m;
+          // Selective crisp newspaper fine-line-art ink edges merged into 1 LineSegments
+          if (obj.name === 'ae86_rims' || obj.name === 'ae86_tire') return;
+          if (!perfTier.fullVehicleEdges && obj.name === 'ae86_black') return;
+          const edgeThreshold = (obj.name === 'ae86_paint' || obj.name === 'ae86_second_paint' || obj.name === 'ae86_windows')
+            ? 28
+            : (obj.name === 'ae86_black' ? 36 : 44);
+          const rawEdges = new THREE.EdgesGeometry(obj.geometry, edgeThreshold);
+          const posAttr = rawEdges.getAttribute('position');
+          if (posAttr && posAttr.count > 0) {
+            obj.updateMatrixWorld(true);
+            relMatrix.multiplyMatrices(invRootMatrix, obj.matrixWorld);
+            rawEdges.applyMatrix4(relMatrix);
+            edgeGeos.push(rawEdges);
+          } else {
+            rawEdges.dispose();
+          }
+        });
+
+        if (edgeGeos.length > 0) {
+          const mergedEdges = mergeGeometries(edgeGeos, false);
+          for (let i = 0; i < edgeGeos.length; i++) edgeGeos[i].dispose();
+          if (mergedEdges) {
+            mergedEdges.computeBoundingSphere();
+            const edgeLines = new THREE.LineSegments(mergedEdges, vehicleEdgeMat);
+            edgeLines.matrixAutoUpdate = false;
+            edgeLines.updateMatrix();
+            root.add(edgeLines);
+          }
+        }
+
+        ae86Container.add(root);
+      });
+
+      // Second cozy parked low-poly Japanese Kei Van (Photo 3 inspiration!) further down on the left curb
+      function addParkedKeiVan(x, z, rotY = 0) {
+        const vg = new THREE.Group();
+        vg.position.set(x, 0.015, z);
+        vg.rotation.y = rotY;
+
+        const bodyMat = makeVehicleMat(0xf4ead6, 0.55, 4.8);
+        const lowerBody = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.78, 3.25), bodyMat), 24, vehicleEdgeMat);
+        lowerBody.position.set(0, 0.64, 0);
+        vg.add(lowerBody);
+
+        const cabin = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.78, 2.75), bodyMat), 24, vehicleEdgeMat);
+        cabin.position.set(0, 1.38, -0.14);
+        vg.add(cabin);
+
+        // Windows
+        const frontWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.26, 0.56), matAE86Windows), 30, vehicleEdgeMat);
+        frontWind.position.set(0, 1.40, 1.245);
+        vg.add(frontWind);
+
+        const rearWind = addEdges(new THREE.Mesh(new THREE.PlaneGeometry(1.22, 0.56), matAE86Windows), 30, vehicleEdgeMat);
+        rearWind.rotation.y = Math.PI;
+        rearWind.position.set(0, 1.40, -1.525);
+        vg.add(rearWind);
+
+        [-0.72, 0.72].forEach((sx) => {
+          const sw = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 0.52), matAE86Windows);
+          sw.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+          sw.position.set(sx, 1.40, -0.14);
+          vg.add(sw);
+        });
+
+        // Bumpers & taillights
+        const fBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matAE86Black), 26, vehicleEdgeMat);
+        fBump.position.set(0, 0.34, 1.62);
+        vg.add(fBump);
+        const rBump = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.24, 0.16), matAE86Black), 26, vehicleEdgeMat);
+        rBump.position.set(0, 0.34, -1.62);
+        vg.add(rBump);
+
+        [-0.52, 0.52].forEach((lx) => {
+          const tl = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.06), matAE86Taillight));
+          tl.position.set(lx, 0.72, -1.63);
+          vg.add(tl);
+        });
+
+        // 4 wheels
+        [[-0.68, 1.02], [0.68, 1.02], [-0.68, -1.04], [0.68, -1.04]].forEach(([wx, wz]) => {
+          const wMesh = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.18, 10), matAE86Tire), 32);
+          wMesh.rotation.z = Math.PI / 2;
+          wMesh.position.set(wx, 0.28, wz);
+          vg.add(wMesh);
+        });
+
+        const vShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 3.85), carShadowMat);
+        vShadow.rotation.x = -Math.PI / 2;
+        vShadow.position.set(0, 0.012, 0);
+        vg.add(vShadow);
+
+        world.add(vg);
+        obstacleBoxes.push(new THREE.Box3(
+          new THREE.Vector3(x - 0.95, 0, z - 1.9),
+          new THREE.Vector3(x + 0.95, 1.9, z + 1.9)
+        ));
+      }
+
+      addParkedKeiVan(-2.55, 4.2, 0.04);
+
+      // Photo 3 Japanese Blue Parking Sign ("P 40" + "P" stack) right beside the parked AE86!
+      function addJapaneseParkingSign(x, z) {
+        const sg = new THREE.Group();
+        sg.position.set(x, 0.14, z);
+
+        const post = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 3.35, 8), matPole), 30);
+        post.position.y = 1.675;
+        sg.add(post);
+
+        const circleTex = createParkingSignTex('circle');
+        const squareTex = createParkingSignTex('square');
+
+        const cBack = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.04, 16), matSignBlue), 30);
+        cBack.rotation.x = Math.PI / 2;
+        cBack.position.set(0, 3.05, 0.05);
+        sg.add(cBack);
+        const cFace = new THREE.Mesh(new THREE.CircleGeometry(0.31, 20), new THREE.MeshBasicMaterial({ map: circleTex, transparent: true }));
+        cFace.position.set(0, 3.05, 0.075);
+        sg.add(cFace);
+
+        const sBack = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.04), matSignBlue));
+        sBack.position.set(0, 2.34, 0.05);
+        sg.add(sBack);
+        const sFace = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.54), new THREE.MeshBasicMaterial({ map: squareTex }));
+        sFace.position.set(0, 2.34, 0.075);
+        sg.add(sFace);
+
+        // Small Japanese hours sub-plate
+        const subPlate = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.24, 0.03), matPlaster));
+        subPlate.position.set(0, 1.88, 0.05);
+        sg.add(subPlate);
+
+        world.add(sg);
+      }
+
+      // Placed cleanly along the curb just past Fujiwara Tofu Shop's hisashi eave (ends at z = 33.48, x = 3.91)
+      addJapaneseParkingSign(3.74, 34.45);
+
+      // Iconic Japanese Orange-Rimmed Convex Street Mirror (カーブミラー) at sakura alley corner
+      function addConvexMirror(x, z, rotY = 0) {
+        const mg = new THREE.Group();
+        mg.position.set(x, 0.14, z);
+        mg.rotation.y = rotY;
+
+        const post = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 3.1, 8), matWarningYellow), 30);
+        post.position.y = 1.55;
+        mg.add(post);
+
+        const rim = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 16), matMirrorOrange), 30);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(0, 2.95, 0.06);
+        mg.add(rim);
+
+        const mirrorGlass = new THREE.Mesh(new THREE.CircleGeometry(0.30, 18), matAE86Windows);
+        mirrorGlass.position.set(0, 2.95, 0.11);
+        mg.add(mirrorGlass);
+
+        const hood = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.22), matMirrorOrange));
+        hood.position.set(0, 3.32, 0.14);
+        mg.add(hood);
+
+        world.add(mg);
+      }
+
+      addConvexMirror(-3.98, 13.8, 0.42);
+
+      // 7G. PHOTO 2: ICONIC JAPANESE FUMIKIRI RAILWAY CROSSING + PASSING YELLOW COMMUTER TRAIN!
+      const CROSSING_Z = -24.5;
+      const crossingBarrierArms = [];
+      const crossingBeaconLamps = [];
+      const crossingBeaconHalos = [];
+      let trainGroup = null;
+      let trainX = -62;
+      let trainState = 'idle'; // 'idle' | 'warning' | 'passing' | 'clearing'
+      let trainTimer = 2.4; // first yellow train glides across shortly after landing!
+      let barrierAngle = 1.42; // radians: 1.42 = raised (~81 deg), 0.0 = lowered across road
+
+      function buildFumikiriAndTrain() {
+        const fg = new THREE.Group();
+        fg.position.set(0, 0, CROSSING_Z);
+        world.add(fg);
+
+        // Gravel railway ballast bed cutting perpendicularly across the street
+        const ballast = addEdges(new THREE.Mesh(new THREE.BoxGeometry(110, 0.06, 4.6), matRailBallast), 35);
+        ballast.position.set(0, 0.012, 0);
+        fg.add(ballast);
+
+        // Wooden crossing deck planks flush over the street lane (x = -3.7..+3.7)
+        const deck = addEdges(new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.036, 3.2), matStone), 35);
+        deck.position.set(0, 0.028, 0);
+        fg.add(deck);
+
+        // Weathered wooden sleepers outside the road
+        for (let sx = -46; sx <= 46; sx += 0.85) {
+          if (Math.abs(sx) < 3.6) continue;
+          const sleeper = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 2.25), matDarkWood), 35);
+          sleeper.position.set(sx, 0.055, 0);
+          fg.add(sleeper);
+        }
+
+        // Twin gleaming steel rails running east-west
+        [-0.72, 0.72].forEach((rz) => {
+          const rail = addEdges(new THREE.Mesh(new THREE.BoxGeometry(110, 0.08, 0.09), matRailSteel), 35);
+          rail.position.set(0, 0.065, rz);
+          fg.add(rail);
+        });
+
+        // Overhead railway catenary wires across the street (Photo 2!)
+        [5.15, 5.75].forEach((wy) => {
+          const catWire = new THREE.Mesh(new THREE.BoxGeometry(92, 0.028, 0.028), solidInkMat);
+          catWire.position.set(0, wy, 0);
+          fg.add(catWire);
+        });
+
+        // Side railway track fences flanking the crossing corridor
+        [-1, 1].forEach((side) => {
+          [-2.6, 2.6].forEach((fz) => {
+            const wall = addEdges(new THREE.Mesh(new THREE.BoxGeometry(18, 1.05, 0.16), matStoneWall));
+            wall.position.set(side * 14.5, 0.525, fz);
+            fg.add(wall);
+          });
+        });
+
+        // Two iconic yellow-and-black Fumikiri crossing poles (NW & SE corners of crossing!)
+        const poleSpecs = [
+          { x: -3.95, z: 2.35, armDir: 1 },
+          { x: 3.95, z: -2.35, armDir: -1 }
+        ];
+
+        poleSpecs.forEach((ps) => {
+          const pg = new THREE.Group();
+          pg.position.set(ps.x, 0, ps.z);
+
+          // Yellow & black alternating striped pole
+          for (let s = 0; s < 7; s++) {
+            const seg = addEdges(new THREE.Mesh(
+              new THREE.CylinderGeometry(0.085, 0.09, 0.54, 8),
+              s % 2 === 0 ? matWarningYellow : matWarningBlack
+            ), 30);
+            seg.position.y = 0.27 + s * 0.54;
+            pg.add(seg);
+          }
+
+          // Crossing bell dome cap
+          const bell = addEdges(new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), matMetalArm), 30);
+          bell.position.y = 3.92;
+          pg.add(bell);
+
+          // Yellow-and-black X-shaped crossbuck (踏切警標) facing +Z
+          [0.62, -0.62].forEach((rz) => {
+            const xBar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.05), matWarningYellow));
+            xBar.position.set(0, 3.26, 0.12);
+            xBar.rotation.z = rz;
+            pg.add(xBar);
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.058), matWarningBlack);
+            stripe.position.set(0, 3.26, 0.125);
+            stripe.rotation.z = rz;
+            pg.add(stripe);
+          });
+
+          // Twin red alternating warning lights box (Photo 2!)
+          const lampBar = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 0.14), matWarningBlack));
+          lampBar.position.set(0, 2.52, 0.10);
+          pg.add(lampBar);
+
+          [-0.28, 0.28].forEach((lx, lIdx) => {
+            const lMat = new THREE.MeshBasicMaterial({ color: 0x4a1e1c });
+            const lDisc = new THREE.Mesh(new THREE.CircleGeometry(0.11, 12), lMat);
+            lDisc.position.set(lx, 2.52, 0.18);
+            lDisc.userData.dynamic = true;
+            pg.add(lDisc);
+            crossingBeaconLamps.push({ mat: lMat, phase: lIdx });
+
+            const lHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), matRedBeaconGlow);
+            lHalo.position.set(lx, 2.52, 0.22);
+            lHalo.visible = false;
+            lHalo.userData.dynamic = true;
+            pg.add(lHalo);
+            crossingBeaconHalos.push({ mesh: lHalo, phase: lIdx });
+          });
+
+          // Counterweighted striped barrier arm pivot (shadan-ki)
+          const pivotBox = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.92, 0.34), matWarningYellow));
+          pivotBox.position.set(ps.armDir * 0.26, 0.46, 0);
+          pg.add(pivotBox);
+
+          const armPivot = new THREE.Group();
+          armPivot.position.set(ps.armDir * 0.26, 0.86, 0);
+          armPivot.userData.dynamic = true;
+
+          const armLen = 3.85;
+          const armSegs = 8;
+          for (let a = 0; a < armSegs; a++) {
+            const segW = armLen / armSegs;
+            const seg = addEdges(new THREE.Mesh(
+              new THREE.BoxGeometry(segW, 0.09, 0.06),
+              a % 2 === 0 ? matWarningYellow : matWarningBlack
+            ));
+            seg.position.set(ps.armDir * (segW * (a + 0.5)), 0, 0);
+            armPivot.add(seg);
+          }
+          // Counterweight stub
+          const cw = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.12), matWarningBlack));
+          cw.position.set(-ps.armDir * 0.32, 0, 0);
+          armPivot.add(cw);
+
+          armPivot.rotation.z = ps.armDir * barrierAngle;
+          pg.add(armPivot);
+          crossingBarrierArms.push({ pivot: armPivot, dir: ps.armDir });
+
+          fg.add(pg);
+        });
+
+        // 2-Car Warm Yellow Japanese Commuter Train (Photo 2!)
+        trainGroup = new THREE.Group();
+        trainGroup.position.set(trainX, 0.10, 0);
+        trainGroup.userData.dynamic = true;
+
+        const carLen = 14.5;
+        const carH = 3.35;
+        const carW = 2.65;
+
+        function createTrainCar(offsetX, isLead) {
+          const car = new THREE.Group();
+          car.position.x = offsetX;
+
+          // Undercarriage & twin bogies
+          const under = addEdges(new THREE.Mesh(new THREE.BoxGeometry(carLen - 0.5, 0.42, carW - 0.3), matTrainBogie));
+          under.position.y = 0.46;
+          car.add(under);
+
+          [-4.6, 4.6].forEach((bx) => {
+            [-0.95, 0.95].forEach((wx) => {
+              const wheel = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 2.0, 10), matTrainBogie), 32);
+              wheel.rotation.x = Math.PI / 2;
+              wheel.position.set(bx + wx, 0.36, 0);
+              car.add(wheel);
+            });
+          });
+
+          // Bright warm yellow commuter car shell
+          const body = addEdges(new THREE.Mesh(new THREE.BoxGeometry(carLen, carH, carW), matTrainYellow), 24, vehicleEdgeMat);
+          body.position.y = 0.68 + carH * 0.5;
+          car.add(body);
+
+          // Rounded pale-grey roof + rooftop AC pods
+          const roof = addEdges(new THREE.Mesh(new THREE.BoxGeometry(carLen + 0.08, 0.24, carW - 0.16), matTrainRoof));
+          roof.position.y = 0.68 + carH + 0.12;
+          car.add(roof);
+
+          [-3.8, 0, 3.8].forEach((ax) => {
+            const ac = addEdges(new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.28, 1.35), matTrainDoor));
+            ac.position.set(ax, 0.68 + carH + 0.36, 0);
+            car.add(ac);
+          });
+
+          // Diamond pantograph on lead car reaching up to catenary wire!
+          if (isLead) {
+            const pBase = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.9), matTrainBogie));
+            pBase.position.set(-2.0, 0.68 + carH + 0.30, 0);
+            car.add(pBase);
+            [-0.35, 0.35].forEach((sDir) => {
+              const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.85, 0.05), solidInkMat);
+              arm.position.set(-2.0 + sDir * 0.35, 0.68 + carH + 0.64, 0);
+              arm.rotation.z = -sDir * 0.65;
+              car.add(arm);
+            });
+            const pShoe = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.06, 1.25), matRailSteel));
+            pShoe.position.set(-2.0, 0.68 + carH + 1.02, 0);
+            car.add(pShoe);
+          }
+
+          // Signature Photo 2 silver-grey sliding double doors + passenger windows along both sides!
+          [-1, 1].forEach((sz) => {
+            const zFace = sz * (carW * 0.5 + 0.02);
+            const rot = sz > 0 ? 0 : Math.PI;
+
+            // 3 silver-grey double sliding doors with clean center ink seam (Photo 2!)
+            [-4.2, 0.0, 4.2].forEach((dx) => {
+              const door = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.52, 2.28, 0.05), matTrainDoor));
+              door.position.set(dx, 0.68 + 1.25, zFace);
+              car.add(door);
+
+              const seam = new THREE.Mesh(new THREE.BoxGeometry(0.036, 2.26, 0.06), solidInkMat);
+              seam.position.set(dx, 0.68 + 1.25, zFace + sz * 0.01);
+              car.add(seam);
+
+              [-0.34, 0.34].forEach((dw) => {
+                const dwPane = new THREE.Mesh(new THREE.PlaneGeometry(0.50, 0.94), matTrainSideWin);
+                dwPane.rotation.y = rot;
+                dwPane.position.set(dx + dw, 0.68 + 1.68, zFace + sz * 0.034);
+                car.add(dwPane);
+              });
+            });
+
+            // Subtle crisp blue transit emblem badge beside lead cab door (Photo 2 detail!)
+            const badge = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.03), matSignBlue));
+            badge.position.set(3.05, 0.68 + 1.98, zFace + sz * 0.015);
+            car.add(badge);
+
+            // Wide passenger windows between doors
+            [-6.0, -2.1, 2.1, 6.0].forEach((wx) => {
+              const wPane = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.06), matTrainSideWin);
+              wPane.rotation.y = rot;
+              wPane.position.set(wx, 0.68 + 1.76, zFace + sz * 0.02);
+              car.add(wPane);
+            });
+
+            // Warm interior light spill glow along windows at night
+            const tGlow = new THREE.Mesh(new THREE.PlaneGeometry(carLen - 1.2, 1.8), matWarmWinGlow);
+            tGlow.rotation.y = rot;
+            tGlow.position.set(0, 0.68 + 1.75, zFace + sz * 0.08);
+            tGlow.visible = false;
+            car.add(tGlow);
+            dynamicNightMeshes.push(tGlow);
+          });
+
+          // Cab headlights on leading nose (+X)
+          if (isLead) {
+            [-0.78, 0.78].forEach((hz) => {
+              const hl = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10), matAE86Headlight), 30);
+              hl.rotation.z = Math.PI / 2;
+              hl.position.set(carLen * 0.5 + 0.03, 0.68 + 0.62, hz);
+              car.add(hl);
+            });
+          }
+
+          return car;
+        }
+
+        trainGroup.add(createTrainCar(7.6, true));
+        trainGroup.add(createTrainCar(-7.6, false));
+        // Coupler bellows between the 2 cars
+        const coupler = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.4, 1.85), matTrainBogie));
+        coupler.position.set(0, 0.68 + 1.45, 0);
+        trainGroup.add(coupler);
+
+        fg.add(trainGroup);
+      }
+
+      buildFumikiriAndTrain();
+
+      // 8. UTILITY POLES (DENCHU), STREET LAMPS & SAGGING INK POWER LINES (Photos 2 & 3!)
       const poleCoords = [];
-      const poleZList = [51.0, 32.5, 14.0, -4.5, -23.0, -41.5];
+      const poleZList = [51.5, 36.2, 21.0, 6.0, -9.5, -20.2, -31.0, -42.5];
 
       poleZList.forEach((z, idx) => {
         const side = idx % 2 === 0 ? 1 : -1;
-        const x = side * 4.52;
-        const h = 9.2;
+        const x = side * 4.02;
+        const h = 8.9;
 
         const poleGroup = new THREE.Group();
         poleGroup.position.set(x, 0, z);
 
-        const pole = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, h, 8), matPole), 30);
+        const pole = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.15, h, 8), matPole), 30);
         pole.position.y = h * 0.5;
         poleGroup.add(pole);
 
         obstacleBoxes.push(new THREE.Box3(
-          new THREE.Vector3(x - 0.32, 0, z - 0.32),
-          new THREE.Vector3(x + 0.32, 2.0, z + 0.32)
+          new THREE.Vector3(x - 0.30, 0, z - 0.30),
+          new THREE.Vector3(x + 0.30, 2.0, z + 0.30)
         ));
 
-        [h - 0.72, h - 1.48].forEach((cy) => {
-          const arm = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.08, 0.08), matRoof));
+        [h - 0.68, h - 1.42].forEach((cy) => {
+          const arm = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.08, 0.08), matDarkWood));
           arm.position.set(0, cy, 0);
           poleGroup.add(arm);
 
-          [-0.68, -0.22, 0.22, 0.68].forEach((ix) => {
-            const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.052, 0.14, 6), matPlaster);
+          [-0.65, -0.22, 0.22, 0.65].forEach((ix) => {
+            const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.048, 0.13, 6), matPlaster);
             ins.position.set(ix, cy + 0.09, 0);
             poleGroup.add(ins);
           });
         });
 
-        const trans = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.74, 8), matPole), 30);
-        trans.position.set(-side * 0.34, h - 2.38, 0.12);
+        const trans = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.70, 8), matPole), 30);
+        trans.position.set(-side * 0.32, h - 2.30, 0.12);
         poleGroup.add(trans);
 
         const inDir = -side;
         const bracketCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0, 5.85, 0),
-          new THREE.Vector3(inDir * 0.55, 6.22, 0),
-          new THREE.Vector3(inDir * 1.25, 6.42, 0),
-          new THREE.Vector3(inDir * 1.56, 6.38, 0)
+          new THREE.Vector3(0, 5.65, 0),
+          new THREE.Vector3(inDir * 0.50, 6.02, 0),
+          new THREE.Vector3(inDir * 1.15, 6.20, 0),
+          new THREE.Vector3(inDir * 1.45, 6.16, 0)
         ]);
-        const bracketMesh = addEdges(new THREE.Mesh(new THREE.TubeGeometry(bracketCurve, 12, 0.042, 6, false), matMetalArm), 32);
+        const bracketMesh = addEdges(new THREE.Mesh(new THREE.TubeGeometry(bracketCurve, 12, 0.038, 6, false), matMetalArm), 32);
         poleGroup.add(bracketMesh);
 
         const strutCurve = new THREE.LineCurve3(
-          new THREE.Vector3(0, 5.45, 0),
-          new THREE.Vector3(inDir * 0.78, 6.26, 0)
+          new THREE.Vector3(0, 5.28, 0),
+          new THREE.Vector3(inDir * 0.72, 6.06, 0)
         );
-        poleGroup.add(new THREE.Mesh(new THREE.TubeGeometry(strutCurve, 4, 0.024, 5, false), matMetalArm));
+        poleGroup.add(new THREE.Mesh(new THREE.TubeGeometry(strutCurve, 4, 0.022, 5, false), matMetalArm));
 
-        const lampLocalX = inDir * 1.62;
-        const lampLocalY = 6.32;
-        const hood = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.14, 0.34), matRoof));
+        const lampLocalX = inDir * 1.50;
+        const lampLocalY = 6.10;
+        const hood = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.13, 0.32), matDarkWood));
         hood.position.set(lampLocalX, lampLocalY + 0.06, 0);
         hood.rotation.z = inDir * -0.08;
         poleGroup.add(hood);
 
-        const hoodCap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.26), matMetalArm));
-        hoodCap.position.set(lampLocalX - inDir * 0.06, lampLocalY + 0.15, 0);
-        poleGroup.add(hoodCap);
-
-        const lensMat = new THREE.MeshBasicMaterial({ color: THEMES.day.lampLensOffHex });
-        const lens = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.07, 0.26), lensMat);
+        const lens = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.24), matLampLens);
         lens.position.set(lampLocalX, lampLocalY - 0.03, 0);
         poleGroup.add(lens);
-        lampLensMats.push(lensMat);
 
         const coneHeight = lampLocalY - 0.04;
-        const coneGeo = new THREE.CylinderGeometry(0.18, 2.85, coneHeight, 24, 1, true);
+        const coneGeo = new THREE.CylinderGeometry(0.18, 2.75, coneHeight, 24, 1, true);
         const coneMesh = new THREE.Mesh(coneGeo, lightConeMat);
         coneMesh.position.set(lampLocalX, coneHeight * 0.5 + 0.02, 0);
-        coneMesh.visible = false;
         coneMesh.renderOrder = 4;
+        coneMesh.userData.nightStatic = true;
         poleGroup.add(coneMesh);
-        nightOnlyMeshes.push(coneMesh);
 
-        const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 6.6), lightPoolMat);
+        const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), lightPoolMat);
         poolMesh.rotation.x = -Math.PI / 2;
         poolMesh.position.set(lampLocalX, 0.022, 0);
-        poolMesh.visible = false;
         poolMesh.renderOrder = 3;
+        poolMesh.userData.nightStatic = true;
         poleGroup.add(poolMesh);
-        nightOnlyMeshes.push(poolMesh);
 
         world.add(poleGroup);
-        poleCoords.push(new THREE.Vector3(x, h - 0.72, z));
+        poleCoords.push(new THREE.Vector3(x, h - 0.68, z));
       });
 
-      function addCable(p1, p2, sag = 0.75) {
+      function addCable(p1, p2, sag = 0.72) {
         const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
         mid.y -= sag;
         const curve = new THREE.QuadraticBezierCurve3(p1, mid, p2);
-        world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.018, 5, false), solidInkMat));
+        world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.017, 5, false), solidInkMat));
       }
 
       for (let i = 0; i < poleCoords.length - 1; i++) {
         const a = poleCoords[i];
         const b = poleCoords[i + 1];
-        addCable(a.clone().add(new THREE.Vector3(-0.58, 0, 0)), b.clone().add(new THREE.Vector3(-0.58, 0, 0)), 0.76);
-        addCable(a.clone().add(new THREE.Vector3(0.58, 0, 0)), b.clone().add(new THREE.Vector3(0.58, 0, 0)), 0.88);
-        addCable(a.clone().add(new THREE.Vector3(0, -0.76, 0)), b.clone().add(new THREE.Vector3(0, -0.76, 0)), 0.68);
+        addCable(a.clone().add(new THREE.Vector3(-0.56, 0, 0)), b.clone().add(new THREE.Vector3(-0.56, 0, 0)), 0.74);
+        addCable(a.clone().add(new THREE.Vector3(0.56, 0, 0)), b.clone().add(new THREE.Vector3(0.56, 0, 0)), 0.86);
+        addCable(a.clone().add(new THREE.Vector3(0, -0.74, 0)), b.clone().add(new THREE.Vector3(0, -0.74, 0)), 0.64);
       }
 
-      // 9. SEAMLESS LOW-POLY SAKURA TREES + STRICTLY BOUNDED COURTYARD MULCH
+      // 9. LUSH OVERARCHING & WEEPING LOW-POLY SAKURA CANOPY TUNNEL (Photos 1, 2, 3!)
       function createLowPolyCanopyGeo(type, seed) {
         const baseGeo = type === 'dodeca'
           ? new THREE.DodecahedronGeometry(1, 0)
@@ -1254,7 +3362,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           v.fromBufferAttribute(pos, i);
           const hash = Math.sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719 + seed) * 43758.5453;
           const n = (hash - Math.floor(hash)) * 2 - 1;
-          v.multiplyScalar(1 + n * 0.068);
+          v.multiplyScalar(1 + n * 0.075);
           pos.setXYZ(i, v.x, v.y, v.z);
         }
 
@@ -1270,6 +3378,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         createLowPolyCanopyGeo('ico', 4.3),
         createLowPolyCanopyGeo('dodeca', 6.9)
       ];
+      const lowPolyCanopyEdgeGeos = lowPolyCanopyGeos.map((g) => new THREE.EdgesGeometry(g, 36));
 
       function createContinuousLimbGeometry(points, rStart, rEnd, radialSegments = 6, rootFlare = false) {
         const nPts = points.length;
@@ -1277,7 +3386,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         for (let i = 0; i < nPts; i++) {
           const u = i / Math.max(1, nPts - 1);
           let r = rStart + (rEnd - rStart) * Math.pow(u, 0.85);
-          if (rootFlare && i === 0) r *= 1.18;
+          if (rootFlare && i === 0) r *= 1.22;
           radii.push(r);
         }
 
@@ -1371,52 +3480,6 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return false;
       }
 
-      function boxHitsBoxes(testBox, boxList, extraMargin = 0.0) {
-        const expanded = new THREE.Box3();
-        for (let i = 0; i < boxList.length; i++) {
-          expanded.copy(boxList[i]).expandByScalar(extraMargin);
-          if (expanded.intersectsBox(testBox)) return true;
-        }
-        return false;
-      }
-
-      function resolveSafeBranchOrCanopyPos(worldPos, radius, side) {
-        const candidate = worldPos.clone();
-        for (let step = 0; step < 7; step++) {
-          if (!sphereHitsBoxes(candidate, radius, buildingBoxes, 0.75)) {
-            return candidate;
-          }
-          candidate.x -= side * 0.5;
-        }
-        return null;
-      }
-
-      function createPetalMulchMound(rx, ry, rz, seed) {
-        const geo = new THREE.IcosahedronGeometry(1, 1);
-        const pos = geo.attributes.position;
-        const v = new THREE.Vector3();
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i);
-          if (v.y < 0) {
-            v.y = 0;
-          } else {
-            const h = Math.sin(v.x * 19.3 + v.z * 31.7 + seed) * 43758.5453;
-            const jitter = (h - Math.floor(h)) * 0.24;
-            v.y = Math.pow(v.y, 0.78) * (0.85 + jitter);
-          }
-          v.x *= rx;
-          v.y *= ry;
-          v.z *= rz;
-          pos.setXYZ(i, v.x, v.y, v.z);
-        }
-        const flatGeo = geo.toNonIndexed();
-        flatGeo.computeVertexNormals();
-        geo.dispose();
-        const mesh = new THREE.Mesh(flatGeo, sakuraMat);
-        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(flatGeo, 34), sakuraEdgeMat));
-        return mesh;
-      }
-
       const fallenPetalShape = new THREE.Shape();
       fallenPetalShape.moveTo(0, 0.085);
       fallenPetalShape.lineTo(-0.068, 0.01);
@@ -1432,194 +3495,148 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         new THREE.MeshBasicMaterial({ color: THEMES.day.fallenPetalHexes[2], side: THREE.DoubleSide })
       ];
 
-      const courtyardParcels = [
-        { side: -1, zMin: 30.0,  zMax: 45.0 },
-        { side: -1, zMin: 5.0,   zMax: 20.0 },
-        { side: -1, zMin: -20.0, zMax: -5.0 },
-        { side: -1, zMin: -45.0, zMax: -30.0 },
-        { side: 1,  zMin: 42.5,  zMax: 57.5 },
-        { side: 1,  zMin: 17.5,  zMax: 32.5 },
-        { side: 1,  zMin: -7.5,  zMax: 7.5 },
-        { side: 1,  zMin: -32.5, zMax: -17.5 },
-        { side: 1,  zMin: -54.0, zMax: -42.5 }
+      // Cozy Kyoto Stone Retaining Walls + Arching & Weeping Sakura Tree Pockets!
+      const sakuraPockets = [
+        { side: -1, z: 36.8, span: 6.2, wall: true,  reach: 5.4, weeping: true },
+        { side: 1,  z: 36.8, span: 6.2, wall: true,  reach: 5.6, weeping: true },
+        { side: 1,  z: 20.6, span: 5.8, wall: true,  reach: 5.2, weeping: false },
+        { side: -1, z: 11.8, span: 6.2, wall: true,  reach: 5.5, weeping: true },
+        { side: 1,  z: -6.4, span: 6.0, wall: true,  reach: 5.4, weeping: true },
+        // Framing the Fumikiri Railway Crossing (Photo 2!)
+        { side: -1, z: -20.6, span: 0.0, wall: false, reach: 5.2, weeping: true, baseX: -6.4 },
+        { side: 1,  z: -28.4, span: 0.0, wall: false, reach: 5.5, weeping: true, baseX: 6.4 },
+        // Framing the Destination Plaza (Photo 1 weeping sakura climax!)
+        { side: 1,  z: -43.4, span: 7.4, wall: true,  reach: 5.8, weeping: true },
+        { side: -1, z: -48.5, span: 0.0, wall: false, reach: 4.8, weeping: false, baseX: -7.2 },
+        // Extra background trees arching above low 1-storey eaves for continuous Photo 3 sakura tunnel!
+        { side: -1, z: 45.2, span: 0.0, wall: false, reach: 5.8, weeping: false, baseX: -8.2 },
+        { side: 1,  z: 53.5, span: 0.0, wall: false, reach: 5.8, weeping: true,  baseX: 8.2 },
+        { side: -1, z: -5.5, span: 0.0, wall: false, reach: 5.8, weeping: false, baseX: -8.2 }
       ];
 
-      courtyardParcels.forEach((cp) => {
-        const zCenter = (cp.zMin + cp.zMax) * 0.5;
-        const spanLen = (cp.zMax - cp.zMin) - 0.3;
-        const fenceX = cp.side * 5.68;
+      sakuraPockets.forEach((pk, seedIdx) => {
+        const side = pk.side;
+        if (pk.wall && pk.span > 0) {
+          // Kyoto stone retaining wall topped with tiled plaster mud wall (Photo 1 right foreground!)
+          const wg = new THREE.Group();
+          wg.position.set(side * 5.02, 0, pk.z);
 
-        const fenceGroup = new THREE.Group();
-        fenceGroup.position.set(fenceX, 0, zCenter);
+          const stoneBase = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.38, pk.span), matStoneWall));
+          stoneBase.position.y = 0.69;
+          wg.add(stoneBase);
 
-        const plinth = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, spanLen), matStone));
-        plinth.position.y = 0.17;
-        fenceGroup.add(plinth);
+          const timberBand = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.56, pk.span - 0.12), matDarkWood));
+          timberBand.position.y = 1.66;
+          wg.add(timberBand);
 
-        const halfSpan = spanLen * 0.5 - 0.25;
-        for (let s = -halfSpan; s <= halfSpan; s += 0.42) {
-          const slat = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.24, 0.22), matWood));
-          slat.position.set(0, 0.96, s);
-          fenceGroup.add(slat);
-        }
+          const tileCap = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, pk.span + 0.18), matRoof));
+          tileCap.position.y = 2.02;
+          tileCap.rotation.z = side * 0.16;
+          wg.add(tileCap);
 
-        const coping = addEdges(new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.12, spanLen), matRoof));
-        coping.position.y = 1.62;
-        fenceGroup.add(coping);
+          world.add(wg);
+          registerBox(wg, fenceBoxes, 0.0);
 
-        world.add(fenceGroup);
-        registerBox(fenceGroup, fenceBoxes, 0.0);
-      });
-
-      courtyardParcels.forEach((cp, seedIdx) => {
-        const side = cp.side;
-        const zCenter = (cp.zMin + cp.zMax) * 0.5;
-
-        const absSafeMinX = 6.42;
-        const absSafeMaxX = 10.6;
-        const safeMinZ = cp.zMin + 0.72;
-        const safeMaxZ = cp.zMax - 0.72;
-
-        const rawMounds = [
-          { absX: 7.75, dz: 0.0,  rx: 1.15, ry: 0.30, rz: 1.55 },
-          { absX: 7.55, dz: -2.1, rx: 0.85, ry: 0.24, rz: 1.65 },
-          { absX: 7.60, dz: 2.0,  rx: 0.88, ry: 0.25, rz: 1.60 },
-          { absX: 8.65, dz: -0.7, rx: 1.05, ry: 0.22, rz: 1.45 },
-          { absX: 7.35, dz: 0.7,  rx: 0.72, ry: 0.26, rz: 1.15 }
-        ];
-
-        rawMounds.forEach((m, mi) => {
-          const rx = Math.min(m.rx, (absSafeMaxX - absSafeMinX) * 0.45);
-          const rz = Math.min(m.rz, (safeMaxZ - safeMinZ) * 0.45);
-          const clampedAbsX = Math.max(absSafeMinX + rx, Math.min(absSafeMaxX - rx, m.absX));
-          const clampedZ = Math.max(safeMinZ + rz, Math.min(safeMaxZ - rz, zCenter + m.dz));
-          const worldX = side * clampedAbsX;
-
-          const testBox = new THREE.Box3(
-            new THREE.Vector3(worldX - rx, 0.0, clampedZ - rz),
-            new THREE.Vector3(worldX + rx, m.ry + 0.1, clampedZ + rz)
-          );
-          if (boxHitsBoxes(testBox, fenceBoxes, 0.25) || boxHitsBoxes(testBox, buildingBoxes, 0.25)) {
-            return;
-          }
-
-          const mound = createPetalMulchMound(rx, m.ry, rz, seedIdx * 17 + mi * 5.3);
-          mound.position.set(worldX, 0.01, clampedZ);
-          world.add(mound);
-        });
-
-        const petalMinAbsX = 6.22;
-        const petalMaxAbsX = 9.85;
-        const petalMinZ = cp.zMin + 0.55;
-        const petalMaxZ = cp.zMax - 0.55;
-
-        for (let p = 0; p < 38; p++) {
-          const h1 = Math.sin(seedIdx * 71 + p * 17.3) * 43758.5453;
-          const r1 = h1 - Math.floor(h1);
-          const h2 = Math.sin(seedIdx * 37 + p * 29.1) * 43758.5453;
-          const r2 = h2 - Math.floor(h2);
-          const h3 = Math.sin(seedIdx * 19 + p * 43.7) * 43758.5453;
-          const r3 = h3 - Math.floor(h3);
-
-          const wx = side * (petalMinAbsX + r1 * (petalMaxAbsX - petalMinAbsX));
-          const wz = petalMinZ + r2 * (petalMaxZ - petalMinZ);
-          const pt = new THREE.Vector3(wx, 0.03, wz);
-
-          if (sphereHitsBoxes(pt, 0.35, fenceBoxes, 0.0) || sphereHitsBoxes(pt, 0.35, buildingBoxes, 0.0)) {
-            continue;
-          }
-
-          const petal = new THREE.Mesh(fallenPetalGeo, fallenPetalMats[p % 3]);
-          petal.rotation.set(-Math.PI / 2, 0, r3 * Math.PI * 2);
-          petal.scale.setScalar(0.85 + r3 * 0.85);
-          petal.position.set(wx, 0.025 + (p % 3) * 0.006, wz);
-          world.add(petal);
+          // Lush low-poly garden shrubs spilling over the stone wall
+          addPottedShrub(world, side * 5.55, 1.98, pk.z - pk.span * 0.25, 1.25);
+          addPottedShrub(world, side * 5.65, 1.98, pk.z + pk.span * 0.26, 1.05);
         }
 
         const tree = new THREE.Group();
-        tree.position.set(side * 7.65, 0, zCenter);
+        const tx = pk.baseX !== undefined ? pk.baseX : side * 6.55;
+        tree.position.set(tx, 0, pk.z);
 
-        function clampLocalPt(pt, margin = 0.42) {
-          const wPos = pt.clone().add(tree.position);
-          const safe = resolveSafeBranchOrCanopyPos(wPos, margin, side) || wPos;
-          return safe.sub(tree.position);
-        }
-
-        function embedOrigin(parentPt, targetPt, dist = 0.18) {
+        function embedOrigin(parentPt, targetPt, dist = 0.20) {
           const dir = new THREE.Vector3().subVectors(targetPt, parentPt).normalize();
           return parentPt.clone().addScaledVector(dir, -dist);
         }
 
+        const reach = pk.reach;
+        // Graceful slender gnarled trunk climbing above eaves then arching softly across the street (Photos 1 & 3!)
         const t0 = new THREE.Vector3(0, -0.05, 0);
-        const t1 = new THREE.Vector3(-side * 0.14, 0.82, 0.06);
-        const t2 = new THREE.Vector3(-side * 0.52, 1.92, 0.15);
-        const t3 = new THREE.Vector3(-side * 1.25, 3.15, -0.05);
-        const t4 = clampLocalPt(new THREE.Vector3(-side * 2.25, 4.35, 0.08), 0.4);
-        const t5 = clampLocalPt(new THREE.Vector3(-side * 3.15, 5.25, 0.22), 0.4);
+        const t1 = new THREE.Vector3(-side * 0.14, 1.35, 0.06);
+        const t2 = new THREE.Vector3(-side * 0.48, 2.95, 0.14);
+        const t3 = new THREE.Vector3(-side * 1.25, 4.55, -0.06);
+        const t4 = new THREE.Vector3(-side * (reach * 0.64), 5.85, 0.12);
+        const t5 = new THREE.Vector3(-side * reach, 6.45, 0.24);
 
-        const rBase = 0.48 + (seedIdx % 3) * 0.04;
-        tree.add(createContinuousLimbMesh([t0, t1, t2, t3, t4, t5], rBase, 0.11, 7, true));
+        const rBase = 0.33 + (seedIdx % 3) * 0.03;
+        tree.add(createContinuousLimbMesh([t0, t1, t2, t3, t4, t5], rBase, 0.065, 7, true));
 
         const boughTips = [t5];
 
-        const a1 = clampLocalPt(new THREE.Vector3(-side * 2.45, 3.92, 0.95), 0.4);
-        const a2 = clampLocalPt(new THREE.Vector3(-side * 3.65, 4.55, 1.48), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(t3, a1, 0.20), t3.clone().lerp(a1, 0.55), a1, a2], 0.24, 0.08, 6));
-        const aFork = clampLocalPt(new THREE.Vector3(-side * 3.35, 5.05, 0.48), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(a1, aFork, 0.17), a1.clone().lerp(aFork, 0.55), aFork], 0.14, 0.065, 5));
+        // Forward arching bough
+        const a1 = new THREE.Vector3(-side * (reach * 0.56), 5.30, 1.45);
+        const a2 = new THREE.Vector3(-side * (reach * 0.94), 5.92, 2.35);
+        tree.add(createContinuousLimbMesh([embedOrigin(t3, a1, 0.18), t3.clone().lerp(a1, 0.52), a1, a2], 0.16, 0.052, 6));
+        const aFork = new THREE.Vector3(-side * (reach * 0.78), 6.65, 1.05);
+        tree.add(createContinuousLimbMesh([embedOrigin(a1, aFork, 0.14), a1.clone().lerp(aFork, 0.55), aFork], 0.095, 0.042, 5));
         boughTips.push(a2, aFork);
 
-        const b1 = clampLocalPt(new THREE.Vector3(-side * 2.15, 4.22, -1.12), 0.4);
-        const b2 = clampLocalPt(new THREE.Vector3(-side * 3.25, 4.98, -1.72), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(t3, b1, 0.20), t3.clone().lerp(b1, 0.55), b1, b2], 0.23, 0.075, 6));
-        const bFork = clampLocalPt(new THREE.Vector3(-side * 2.45, 5.52, -0.95), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(b1, bFork, 0.17), b1.clone().lerp(bFork, 0.52), bFork], 0.13, 0.06, 5));
+        // Rearward arching bough
+        const b1 = new THREE.Vector3(-side * (reach * 0.52), 5.40, -1.45);
+        const b2 = new THREE.Vector3(-side * (reach * 0.90), 6.02, -2.35);
+        tree.add(createContinuousLimbMesh([embedOrigin(t3, b1, 0.18), t3.clone().lerp(b1, 0.52), b1, b2], 0.15, 0.050, 6));
+        const bFork = new THREE.Vector3(-side * (reach * 0.66), 6.82, -1.15);
+        tree.add(createContinuousLimbMesh([embedOrigin(b1, bFork, 0.14), b1.clone().lerp(bFork, 0.52), bFork], 0.09, 0.040, 5));
         boughTips.push(b2, bFork);
 
-        const c1 = clampLocalPt(new THREE.Vector3(-side * 2.75, 5.32, 0.68), 0.4);
-        const c2 = clampLocalPt(new THREE.Vector3(-side * 3.85, 5.88, 0.98), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(t4, c1, 0.18), t4.clone().lerp(c1, 0.5), c1, c2], 0.19, 0.065, 6));
-        const cFork = clampLocalPt(new THREE.Vector3(-side * 3.05, 6.25, -0.15), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(c1, cFork, 0.16), cFork], 0.11, 0.055, 5));
-        boughTips.push(c2, cFork);
+        // High crown bough arching toward street centerline
+        const c1 = new THREE.Vector3(-side * (reach * 0.70), 6.72, 0.62);
+        const c2 = new THREE.Vector3(-side * (reach * 1.04), 7.22, -0.22);
+        tree.add(createContinuousLimbMesh([embedOrigin(t4, c1, 0.15), t4.clone().lerp(c1, 0.5), c1, c2], 0.12, 0.044, 6));
+        boughTips.push(c2);
 
-        const d1 = clampLocalPt(new THREE.Vector3(-side * 1.05, 4.62, 0.85), 0.4);
-        const d2 = clampLocalPt(new THREE.Vector3(-side * 1.45, 5.52, 1.25), 0.4);
-        tree.add(createContinuousLimbMesh([embedOrigin(t4, d1, 0.18), d1, d2], 0.17, 0.065, 5));
-        boughTips.push(d2);
-
-        const clusterCount = 15;
+        // Airy, layered delicate low-poly sakura blossom clouds
+        const clusterCount = 22;
         for (let i = 0; i < clusterCount; i++) {
           const tip = boughTips[i % boughTips.length];
-          const r = 0.86 + ((i + seedIdx) % 4) * 0.21;
-          const scaleY = 0.66 + ((i * 7 + seedIdx) % 5) * 0.05;
+          const r = 0.64 + ((i + seedIdx) % 4) * 0.18;
+          const scaleY = 0.58 + ((i * 7 + seedIdx) % 5) * 0.05;
           const angle = (i / clusterCount) * Math.PI * 2 + seedIdx * 0.7;
-          const spread = i < boughTips.length ? 0.16 : 0.48;
+          const spread = i < boughTips.length ? 0.24 : 0.82;
 
           const localPos = new THREE.Vector3(
             tip.x + Math.cos(angle) * spread,
-            tip.y + 0.18 + ((i % 3) - 1) * 0.20,
+            Math.max(4.95, tip.y + 0.22 + ((i % 3) - 1) * 0.26),
             tip.z + Math.sin(angle) * spread
           );
-          const worldPos = localPos.clone().add(tree.position);
-          const safeWorldPos = resolveSafeBranchOrCanopyPos(worldPos, r * 1.15, side);
-          if (!safeWorldPos) continue;
 
-          const geo = lowPolyCanopyGeos[(seedIdx + i) % lowPolyCanopyGeos.length];
-          const mesh = new THREE.Mesh(geo, sakuraMat);
-          mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 32), sakuraEdgeMat));
+          const geoIdx = (seedIdx + i) % lowPolyCanopyGeos.length;
+          const mesh = new THREE.Mesh(lowPolyCanopyGeos[geoIdx], sakuraMat);
+          mesh.add(new THREE.LineSegments(lowPolyCanopyEdgeGeos[geoIdx], sakuraEdgeMat));
 
-          mesh.scale.set(r * 1.14, r * scaleY, r * 1.04);
-          mesh.position.copy(safeWorldPos).sub(tree.position);
+          mesh.scale.set(r * 1.22, r * scaleY, r * 1.14);
+          mesh.position.copy(localPos);
           mesh.rotation.set(((i * 1.3) % 0.6) - 0.3, angle, ((i * 0.9) % 0.5) - 0.25);
           tree.add(mesh);
+        }
+
+        // Photo 1 delicate weeping sakura curtains draping softly along the outer edges!
+        if (pk.weeping) {
+          for (let w = 0; w < 5; w++) {
+            const tip = boughTips[w % boughTips.length];
+            const wx = tip.x + side * 0.62;
+            const wz = tip.z + ((w % 3) - 1) * 0.72;
+            for (let d = 0; d < 3; d++) {
+              const dropY = Math.max(3.90, tip.y - 0.48 - d * 0.52);
+              const wr = 0.36 - d * 0.065;
+              const geo = lowPolyCanopyGeos[(seedIdx + w + d) % lowPolyCanopyGeos.length];
+              const drop = new THREE.Mesh(geo, sakuraMat);
+              drop.scale.set(wr * 0.82, wr * 1.32, wr * 0.82);
+              drop.position.set(wx, dropY, wz);
+              tree.add(drop);
+            }
+          }
         }
 
         world.add(tree);
       });
 
-      // 10. TASTEFUL CLEAN ROAD PETALS
-      const ROAD_PETAL_TARGET = 185;
+      // 10. WARM SCATTERED ROAD PETALS (3 InstancedMeshes instead of 210 individual meshes)
+      const ROAD_PETAL_TARGET = 210;
+      const fallenPetalMatrices = [[], [], []];
+      const fpDummy = new THREE.Object3D();
       for (let i = 0; i < ROAD_PETAL_TARGET; i++) {
         const h1 = Math.sin(i * 91.7 + 13.4) * 43758.5453;
         const r1 = h1 - Math.floor(h1);
@@ -1629,13 +3646,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const r3 = h3 - Math.floor(h3);
 
         let rx;
-        if (r3 < 0.65) {
+        if (r3 < 0.68) {
           const edgeSide = (i % 2 === 0) ? 1 : -1;
-          rx = edgeSide * (2.25 + r1 * 1.45);
+          rx = edgeSide * (1.85 + r1 * 1.45);
         } else {
-          rx = (r1 - 0.5) * 6.8;
+          rx = (r1 - 0.5) * 6.2;
         }
-        const rz = 54.0 - r2 * 103.0;
+        const rz = 55.0 - r2 * 104.0;
+        if (rz < -21.8 && rz > -27.2) continue; // keep rails crisp
         const pt = new THREE.Vector3(rx, 0.02, rz);
 
         if (
@@ -1646,26 +3664,64 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           continue;
         }
 
-        const pMesh = new THREE.Mesh(fallenPetalGeo, fallenPetalMats[i % 3]);
-        pMesh.rotation.set(-Math.PI / 2, 0, (r1 + r2 + r3) * Math.PI * 2);
-        pMesh.scale.setScalar(0.68 + r3 * 0.58);
-        pMesh.position.set(rx, 0.018 + (i % 3) * 0.002, rz);
-        world.add(pMesh);
+        const bucket = i % 3;
+        fpDummy.position.set(rx, 0.018 + bucket * 0.002, rz);
+        fpDummy.rotation.set(-Math.PI / 2, 0, (r1 + r2 + r3) * Math.PI * 2);
+        fpDummy.scale.setScalar(0.68 + r3 * 0.62);
+        fpDummy.updateMatrix();
+        fallenPetalMatrices[bucket].push(fpDummy.matrix.clone());
       }
+
+      for (let b = 0; b < 3; b++) {
+        const list = fallenPetalMatrices[b];
+        if (list.length === 0) continue;
+        const inst = new THREE.InstancedMesh(fallenPetalGeo, fallenPetalMats[b], list.length);
+        for (let k = 0; k < list.length; k++) {
+          inst.setMatrixAt(k, list[k]);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.matrixAutoUpdate = false;
+        inst.updateMatrix();
+        world.add(inst);
+      }
+
+      // 10B. STATIC GEOMETRY & EDGE MERGING (spatial buckets: south / mid / north)
+      const worldMerge = mergeStaticGroup(THREE, world, {
+        getBucket: (_obj, pos) => (pos.z > 18 ? 'south' : pos.z < -20 ? 'north' : 'mid')
+      });
+      const staticNightGlowGroup = worldMerge.nightGroup;
 
       // 11. TRUE 3D WORLD-SPACE STACKED TEXT STATIONS + 45° CAMERA-LOCKED HALFTONE DISSOLVE
       const rootStyles = getComputedStyle(document.documentElement);
       const displayFont = (rootStyles.getPropertyValue('--font-display') || '"Archivo Black", sans-serif').trim();
       const monoFont = (rootStyles.getPropertyValue('--font-mono') || '"Space Mono", monospace').trim();
 
-      function createCanvasTex(w, h, drawFn) {
+      const dummySolidTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      dummySolidTex.needsUpdate = true;
+
+      function setColorSrgb(target, col) {
+        if (typeof col === 'number') {
+          target.setHex(col, THREE.NoColorSpace);
+        } else if (typeof col === 'string') {
+          target.setStyle(col, THREE.NoColorSpace);
+        } else if (col && col.isColor) {
+          target.copy(col);
+        }
+        return target;
+      }
+
+      function createCanvasTex(w, h, drawFn, anisotropy = textAniso) {
         const c = document.createElement('canvas');
         c.width = w;
         c.height = h;
         const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
         drawFn(ctx, w, h);
         const tex = new THREE.CanvasTexture(c);
-        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        tex.anisotropy = Math.min(anisotropy, gpuMaxAniso);
         tex.needsUpdate = true;
         return tex;
       }
@@ -1676,7 +3732,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uMap: { value: tex },
             uDissolve: { value: 0.0 },
             uDotSize: { value: dotSize },
-            uOpacityMult: { value: opacityMult }
+            uOpacityMult: { value: opacityMult },
+            uUseSolid: { value: 0.0 },
+            uSolidColor: { value: new THREE.Color(0x000000) },
+            uSolidBounds: { value: new THREE.Vector4(0, 0, 1, 1) }
           },
           vertexShader: textHalftoneVert,
           fragmentShader: textHalftoneFrag,
@@ -1686,11 +3745,36 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
       }
 
-      function drawBadge(ctx, x, y, text, bg, fg, borderCol) {
-        ctx.font = `700 28px ${monoFont}`;
-        const padX = 22;
+      function makeSolidHalftoneMat(colorHex, opacityMult = 1.0, dotSize = 5.8, boundsVec4 = null) {
+        const bounds = boundsVec4
+          ? (boundsVec4.isVector4
+              ? boundsVec4.clone()
+              : new THREE.Vector4(boundsVec4[0], boundsVec4[1], boundsVec4[2], boundsVec4[3]))
+          : new THREE.Vector4(0, 0, 1, 1);
+        const solidColor = setColorSrgb(new THREE.Color(), colorHex);
+        return new THREE.ShaderMaterial({
+          uniforms: {
+            uMap: { value: dummySolidTex },
+            uDissolve: { value: 0.0 },
+            uDotSize: { value: dotSize },
+            uOpacityMult: { value: opacityMult },
+            uUseSolid: { value: 1.0 },
+            uSolidColor: { value: solidColor },
+            uSolidBounds: { value: bounds }
+          },
+          vertexShader: textHalftoneVert,
+          fragmentShader: textHalftoneFrag,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+      }
+
+      function drawBadge(ctx, x, y, text, bg, fg, borderCol, fontSize = 31) {
+        ctx.font = `700 ${fontSize}px ${monoFont}`;
+        const padX = 20;
         const bw = ctx.measureText(text).width + padX * 2;
-        const bh = 50;
+        const bh = 54;
         ctx.fillStyle = borderCol;
         ctx.fillRect(x - bw / 2 + 5, y - bh / 2 + 5, bw, bh);
         ctx.fillStyle = bg;
@@ -1707,10 +3791,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function drawStation1(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const ink = isNight ? '#fff8eb' : '#1b2248';
-        const outline = isNight ? '#090d1e' : '#fff9ee';
-        const shadowCol = isNight ? '#070a18' : '#1b2248';
-        const accentCol = isNight ? '#ff9ee5' : '#ff94de';
+        const ink = isNight ? '#fff5df' : '#2c221d';
+        const outline = isNight ? '#0b0f22' : '#fbf1dc';
+        const shadowCol = isNight ? '#080916' : '#2c221d';
+        const accentCol = isNight ? '#ff9ee5' : '#edb8c4';
 
         const fillCol = layer === 'front' ? ink : (layer === 'accent' ? accentCol : shadowCol);
 
@@ -1726,14 +3810,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         if (layer === 'front') {
           drawBadge(
-            ctx, cx, 118, '[ RECRUITING // TECH DIVISION ]',
-            isNight ? '#131b38' : '#fff9ee',
-            isNight ? '#ff9ee5' : '#1b2248',
-            isNight ? '#fff8eb' : '#1b2248'
+            ctx, cx, 118, '[ RECRUITING ]',
+            isNight ? '#161b36' : '#fbf1dc',
+            isNight ? '#ff9ee5' : '#2c221d',
+            isNight ? '#fff5df' : '#2c221d',
+            31
           );
         } else {
+          ctx.font = `700 31px ${monoFont}`;
+          const bw = ctx.measureText('[ RECRUITING ]').width + 40;
           ctx.fillStyle = fillCol;
-          ctx.fillRect(cx - 285, 93, 570, 50);
+          ctx.fillRect(cx - bw / 2, 91, bw, 54);
         }
 
         ctx.font = `900 185px ${displayFont}`;
@@ -1742,12 +3829,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (layer === 'front') {
           ctx.lineWidth = 18;
           ctx.strokeStyle = outline;
-          ctx.strokeText('anime club', cx, 295);
+          ctx.strokeText('anime realm', cx, 295);
           ctx.fillStyle = ink;
-          ctx.fillText('anime club', cx, 295);
+          ctx.fillText('anime realm', cx, 295);
         } else {
           ctx.fillStyle = fillCol;
-          ctx.fillText('anime club', cx, 295);
+          ctx.fillText('anime realm', cx, 295);
         }
 
         ctx.font = `900 96px ${displayFont}`;
@@ -1766,11 +3853,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function drawStation2(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff8eb' : '#1b2248';
-        const panelBg = isNight ? 'rgba(15, 22, 46, 0.96)' : 'rgba(255, 249, 238, 0.96)';
+        const borderCol = isNight ? '#fff5df' : '#2c221d';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(251, 241, 220, 0.96)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#ff94de' : (isNight ? '#060814' : '#1b2248');
+          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
           ctx.fillRect(60, 55, w - 120, h - 110);
           return;
         }
@@ -1781,34 +3868,34 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeStyle = borderCol;
         ctx.strokeRect(60, 55, w - 120, h - 110);
 
-        ctx.font = `700 28px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#5c648a';
+        ctx.font = `700 34px ${monoFont}`;
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('CHAPTER 01 // THE CRAFT', cx, 128);
+        ctx.fillText('THE CRAFT', cx, 126);
 
         ctx.font = `900 84px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff8eb' : '#1b2248';
+        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
         ctx.fillText('WE BUILD THE WEB,', cx, 232);
         ctx.fillText('TOOLS & VISUALS', cx, 326);
 
         const badges = [
-          { text: 'FRONTEND',   bg: isNight ? '#fff8eb' : '#1b2248', fg: isNight ? '#0e142b' : '#fff9ee', x: cx - 385 },
-          { text: 'BACKEND',    bg: '#ff94de',                       fg: '#1b2248',                       x: cx - 135 },
-          { text: '3D / WEBGL', bg: isNight ? '#fff8eb' : '#1b2248', fg: isNight ? '#0e142b' : '#fff9ee', x: cx + 135 },
-          { text: 'DESIGN',     bg: isNight ? '#1b2750' : '#fff9ee', fg: isNight ? '#fff8eb' : '#1b2248', x: cx + 385 }
+          { text: 'FRONTEND',   bg: isNight ? '#fff5df' : '#2c221d', fg: isNight ? '#12162e' : '#fbf1dc', x: cx - 395 },
+          { text: 'BACKEND',    bg: '#edb8c4',                       fg: '#2c221d',                       x: cx - 145 },
+          { text: '3D / WEBGL', bg: isNight ? '#fff5df' : '#2c221d', fg: isNight ? '#12162e' : '#fbf1dc', x: cx + 135 },
+          { text: 'DESIGN',     bg: isNight ? '#1f264d' : '#fbf1dc', fg: isNight ? '#fff5df' : '#2c221d', x: cx + 395 }
         ];
-        badges.forEach((b) => drawBadge(ctx, b.x, 442, b.text, b.bg, b.fg, borderCol));
+        badges.forEach((b) => drawBadge(ctx, b.x, 442, b.text, b.bg, b.fg, borderCol, 30));
       }
 
       function drawStation3(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff8eb' : '#1b2248';
-        const panelBg = isNight ? 'rgba(15, 22, 46, 0.96)' : 'rgba(255, 249, 238, 0.96)';
+        const borderCol = isNight ? '#fff5df' : '#2c221d';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(251, 241, 220, 0.96)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#ff94de' : (isNight ? '#060814' : '#1b2248');
+          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
           ctx.fillRect(60, 70, w - 120, h - 140);
           return;
         }
@@ -1819,36 +3906,36 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeStyle = borderCol;
         ctx.strokeRect(60, 70, w - 120, h - 140);
 
-        ctx.font = `700 28px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#5c648a';
+        ctx.font = `700 34px ${monoFont}`;
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('CHAPTER 02 // REAL IMPACT', cx, 148);
+        ctx.fillText('WHAT WE BUILD', cx, 146);
 
         ctx.font = `900 72px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff8eb' : '#1b2248';
-        ctx.fillText('CODE · DESIGN', cx, 246);
-        ctx.fillText('SYSTEMS · EVENTS', cx, 336);
+        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
+        ctx.fillText('EVENT WEBSITES', cx, 244);
+        ctx.fillText('BLOGS · TOOLS', cx, 332);
 
-        ctx.fillStyle = '#ff94de';
-        ctx.fillRect(cx - 460, 396, 920, 48);
+        ctx.fillStyle = '#edb8c4';
+        ctx.fillRect(cx - 520, 392, 1040, 56);
         ctx.lineWidth = 4;
         ctx.strokeStyle = borderCol;
-        ctx.strokeRect(cx - 460, 396, 920, 48);
+        ctx.strokeRect(cx - 520, 392, 1040, 56);
 
-        ctx.font = `700 25px ${monoFont}`;
-        ctx.fillStyle = '#1b2248';
-        ctx.fillText('SHIP REAL CLUB SITES · TOOLS · INTERACTIVE EXPERIENCES', cx, 422);
+        ctx.font = `700 28px ${monoFont}`;
+        ctx.fillStyle = '#2c221d';
+        ctx.fillText('LIVE EVENT TECH · MEMBER STORIES · ART GALLERIES', cx, 421);
       }
 
       function drawStation4Header(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff8eb' : '#1b2248';
-        const panelBg = isNight ? 'rgba(15, 22, 46, 0.97)' : 'rgba(255, 249, 238, 0.97)';
+        const borderCol = isNight ? '#fff5df' : '#2c221d';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.97)' : 'rgba(251, 241, 220, 0.97)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#ff94de' : (isNight ? '#060814' : '#1b2248');
+          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
           ctx.fillRect(55, 40, w - 110, h - 80);
           return;
         }
@@ -1859,35 +3946,35 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeStyle = borderCol;
         ctx.strokeRect(55, 40, w - 110, h - 80);
 
-        ctx.font = `700 28px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#5c648a';
+        ctx.font = `700 34px ${monoFont}`;
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('END OF THE ALLEY // JOIN US', cx, 118);
+        ctx.fillText('JOIN US', cx, 116);
 
         ctx.font = `900 76px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff8eb' : '#1b2248';
+        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
         ctx.fillText('READY TO JOIN', cx, 212);
         ctx.fillText('THE TECH TEAM?', cx, 298);
       }
 
       function drawApplyButtonFace(ctx, w, h, hovered = false) {
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = hovered ? '#ff73d4' : '#ff94de';
+        ctx.fillStyle = hovered ? '#dfa1af' : '#edb8c4';
         ctx.fillRect(0, 0, w, h);
 
         ctx.lineWidth = 18;
-        ctx.strokeStyle = '#1b2248';
+        ctx.strokeStyle = '#2c221d';
         ctx.strokeRect(9, 9, w - 18, h - 18);
 
-        ctx.font = `900 132px ${displayFont}`;
+        ctx.font = `900 96px ${displayFont}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 16;
-        ctx.strokeStyle = '#1b2248';
-        ctx.strokeText('apply', w / 2, h / 2 + 4);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText('apply', w / 2, h / 2 + 4);
+        ctx.lineWidth = 15;
+        ctx.strokeStyle = '#2c221d';
+        ctx.strokeText('apply now', w / 2, h / 2 + 4);
+        ctx.fillStyle = '#fff9ee';
+        ctx.fillText('apply now', w / 2, h / 2 + 4);
       }
 
       const stations = [];
@@ -1898,23 +3985,46 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let applyBtnTexNormal = null;
       let applyBtnTexHover = null;
 
-      function createStackedStation({ z, y, width, height, texW, texH, drawFn, isDestination = false }) {
+      function zToOverworldProgress(camZ) {
+        return clamp((CAM_Z_START - camZ) / (CAM_Z_START - CAM_Z_END), 0, 1);
+      }
+
+      function createStackedStation({
+        z,
+        y,
+        width,
+        height,
+        texW,
+        texH,
+        drawFn,
+        isDestination = false,
+        solidBacking = null,
+        stopU = 0
+      }) {
         const group = new THREE.Group();
         group.position.set(0, y, z);
 
         const geo = new THREE.PlaneGeometry(width, height);
 
-        const dayFront = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'front', false));
-        const dayAccent = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'accent', false));
-        const dayShadow = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'shadow', false));
-
-        const nightFront = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'front', true));
-        const nightAccent = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'accent', true));
-        const nightShadow = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'shadow', true));
-
+        const dayFront = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'front', false), textAniso);
         const matFront = makeHalftoneTextMat(dayFront, 1.0, 5.6);
-        const matMid = makeHalftoneTextMat(dayAccent, 0.96, 6.0);
-        const matBack = makeHalftoneTextMat(dayShadow, 0.92, 6.4);
+
+        let matMid;
+        let matBack;
+        let daySet = null;
+        let nightSet = null;
+        let nightFront = null;
+
+        if (solidBacking) {
+          matMid = makeSolidHalftoneMat(solidBacking.accentDay, 0.96, 6.0, solidBacking.bounds);
+          matBack = makeSolidHalftoneMat(solidBacking.shadowDay, 0.92, 6.4, solidBacking.bounds);
+        } else {
+          const dayAccent = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'accent', false), textAniso);
+          const dayShadow = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'shadow', false), textAniso);
+          daySet = [dayFront, dayAccent, dayShadow];
+          matMid = makeHalftoneTextMat(dayAccent, 0.96, 6.0);
+          matBack = makeHalftoneTextMat(dayShadow, 0.92, 6.4);
+        }
 
         const meshBack = new THREE.Mesh(geo, matBack);
         meshBack.position.set(0.08, -0.08, -0.22);
@@ -1933,12 +4043,41 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         return {
           group,
+          hitMesh: meshFront,
           z,
+          stopU,
+          currentDissolve: 1.0,
           isDestination,
+          wasHidden: false,
+          solidBacking,
           materials: [matFront, matMid, matBack],
-          texSets: {
-            day: [dayFront, dayAccent, dayShadow],
-            night: [nightFront, nightAccent, nightShadow]
+          dayFront,
+          daySet,
+          getNightFront() {
+            if (!nightFront) {
+              nightFront = createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'front', true), textAniso);
+            }
+            return nightFront;
+          },
+          getNightSet() {
+            if (!nightSet) {
+              nightSet = [
+                createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'front', true), textAniso),
+                createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'accent', true), textAniso),
+                createCanvasTex(texW, texH, (c, w, h) => drawFn(c, w, h, 'shadow', true), textAniso)
+              ];
+            }
+            return nightSet;
+          },
+          disposeTextures() {
+            if (dayFront) dayFront.dispose();
+            if (nightFront) nightFront.dispose();
+            if (daySet) {
+              for (let k = 0; k < daySet.length; k++) daySet[k].dispose();
+            }
+            if (nightSet) {
+              for (let k = 0; k < nightSet.length; k++) nightSet[k].dispose();
+            }
           }
         };
       }
@@ -1947,88 +4086,136 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return Math.min(max, Math.max(min, val));
       }
 
-      // Responsive 3D Camera FOV & Station Text Scaling (Mobile Portrait -> Ultrawide Desktop)
+      let viewportW = initW;
+      let viewportH = initH;
+      let lastViewportW = viewportW;
+      let lastViewportH = viewportH;
+
       function updateResponsiveLayout() {
-        const w = window.innerWidth;
-        const h = Math.max(1, window.innerHeight);
+        const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+        const h = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
+        viewportW = w;
+        viewportH = h;
+        lastViewportW = w;
+        lastViewportH = h;
         const aspect = w / h;
 
         const fov = aspect < 1.0 ? Math.min(62, 46 + (1.0 - aspect) * 28) : 46;
+        baseFov = fov;
         camera.fov = fov;
         camera.aspect = aspect;
         camera.updateProjectionMatrix();
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-        renderer.setSize(w, h);
+
+        const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, perfTier.maxDpr);
+        fpsWatchdog.setBaseDpr(maxAllowedDpr);
+        renderer.setPixelRatio(fpsWatchdog.getCurrentDpr());
+        renderer.setSize(w, h, false);
 
         const vHalfRad = THREE.MathUtils.degToRad(fov * 0.5);
-        const visibleWidthAt6 = 2 * 6.0 * Math.tan(vHalfRad) * aspect;
-        const textScale = clamp(visibleWidthAt6 / 6.3, 0.44, 1.0);
+        const visibleWidthAtFocus = 2 * 11.2 * Math.tan(vHalfRad) * aspect;
+        const textScale = clamp((visibleWidthAtFocus * 0.88) / 6.1, 0.56, 1.0);
+        const visibleWidthAtDest = 2 * 9.7 * Math.tan(vHalfRad) * aspect;
+        const destScale = clamp((visibleWidthAtDest * 0.88) / 4.45, 0.68, 1.0);
 
         for (let i = 0; i < stations.length; i++) {
           const st = stations[i];
-          st.group.scale.setScalar(textScale);
           if (st.isDestination) {
-            st.group.position.y = 3.20 + 0.25 * textScale;
+            st.group.scale.setScalar(destScale);
+            st.group.position.y = 2.06 + 0.18 * destScale;
+          } else {
+            st.group.scale.setScalar(textScale);
           }
         }
 
         if (applyBtnGroup) {
-          const btnScale = clamp(textScale * 1.08, 0.50, 1.0);
+          const btnScale = clamp(destScale * 1.0, 0.72, 1.0);
           applyBtnGroup.scale.setScalar(btnScale);
-          const s4Y = 3.20 + 0.25 * textScale;
-          applyBtnGroup.position.y = s4Y - (1.025 * textScale + 0.56 * btnScale + 0.14);
+          const s4Y = 2.06 + 0.18 * destScale;
+          applyBtnGroup.position.y = s4Y - (0.825 * destScale + 0.43 * btnScale + 0.10);
         }
       }
 
       function syncStationTexturesForTheme(isNight) {
-        const key = isNight ? 'night' : 'day';
         for (let i = 0; i < stations.length; i++) {
           const st = stations[i];
-          const set = st.texSets[key];
-          for (let k = 0; k < 3; k++) {
-            st.materials[k].uniforms.uMap.value = set[k];
+          if (st.solidBacking) {
+            st.materials[0].uniforms.uMap.value = isNight ? st.getNightFront() : st.dayFront;
+            setColorSrgb(
+              st.materials[1].uniforms.uSolidColor.value,
+              isNight ? st.solidBacking.accentNight : st.solidBacking.accentDay
+            );
+            setColorSrgb(
+              st.materials[2].uniforms.uSolidColor.value,
+              isNight ? st.solidBacking.shadowNight : st.solidBacking.shadowDay
+            );
+          } else {
+            const set = isNight ? st.getNightSet() : st.daySet;
+            for (let k = 0; k < 3; k++) {
+              st.materials[k].uniforms.uMap.value = set[k];
+            }
           }
         }
       }
 
       function buildAll3DStations() {
-        if (isDisposed) return;
+        if (isDisposedRef.current) return;
 
         stations.push(createStackedStation({
-          z: 44.0, y: 2.95, width: 6.4, height: 2.9,
-          texW: 1280, texH: 580, drawFn: drawStation1, isDestination: false
+          z: 44.0, y: 2.02, width: 6.0, height: 2.72,
+          texW: 1280, texH: 580, drawFn: drawStation1, isDestination: false,
+          stopU: 0.0
         }));
 
         stations.push(createStackedStation({
-          z: 17.0, y: 2.90, width: 6.6, height: 2.95,
-          texW: 1280, texH: 570, drawFn: drawStation2, isDestination: false
+          z: 17.0, y: 1.98, width: 6.1, height: 2.75,
+          texW: 1280, texH: 570, drawFn: drawStation2, isDestination: false,
+          stopU: zToOverworldProgress(17.0 + 12.0),
+          solidBacking: {
+            accentDay: 0xedb8c4,
+            accentNight: 0xedb8c4,
+            shadowDay: 0x2c221d,
+            shadowNight: 0x080916,
+            bounds: new THREE.Vector4(60 / 1280, 55 / 570, 1 - 60 / 1280, 1 - 55 / 570)
+          }
         }));
 
         stations.push(createStackedStation({
-          z: -11.0, y: 2.90, width: 6.6, height: 2.85,
-          texW: 1280, texH: 550, drawFn: drawStation3, isDestination: false
+          z: -11.0, y: 1.98, width: 6.1, height: 2.68,
+          texW: 1280, texH: 550, drawFn: drawStation3, isDestination: false,
+          stopU: zToOverworldProgress(-11.0 + 12.0),
+          solidBacking: {
+            accentDay: 0xedb8c4,
+            accentNight: 0xedb8c4,
+            shadowDay: 0x2c221d,
+            shadowNight: 0x080916,
+            bounds: new THREE.Vector4(60 / 1280, 70 / 550, 1 - 60 / 1280, 1 - 70 / 550)
+          }
         }));
 
         const station4 = createStackedStation({
-          z: -49.5, y: 3.45, width: 5.8, height: 2.05,
-          texW: 1160, texH: 410, drawFn: drawStation4Header, isDestination: true
+          z: -49.5, y: 2.24, width: 4.45, height: 1.56,
+          texW: 1160, texH: 410, drawFn: drawStation4Header, isDestination: true,
+          stopU: 1.0,
+          solidBacking: {
+            accentDay: 0xedb8c4,
+            accentNight: 0xedb8c4,
+            shadowDay: 0x2c221d,
+            shadowNight: 0x080916,
+            bounds: new THREE.Vector4(55 / 1160, 40 / 410, 1 - 55 / 1160, 1 - 40 / 410)
+          }
         });
         stations.push(station4);
 
-        applyBtnTexNormal = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, false));
-        applyBtnTexHover = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, true));
-        const btnBackTex = createCanvasTex(680, 240, (c, w, h) => {
-          c.fillStyle = '#1b2248';
-          c.fillRect(0, 0, w, h);
-        });
+        applyBtnTexNormal = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, false), textAniso);
+        applyBtnTexHover = createCanvasTex(680, 240, (c, w, h) => drawApplyButtonFace(c, w, h, true), textAniso);
 
         applyBtnMatFront = makeHalftoneTextMat(applyBtnTexNormal, 1.0, 5.4);
-        applyBtnMatBack = makeHalftoneTextMat(btnBackTex, 0.98, 5.8);
+        applyBtnMatBack = makeSolidHalftoneMat(0x2c221d, 0.98, 5.8, new THREE.Vector4(0, 0, 1, 1));
 
         applyBtnGroup = new THREE.Group();
-        applyBtnGroup.position.set(0, 1.725, -49.32);
+        applyBtnGroup.position.set(0, 0.885, -49.32);
 
-        const btnGeo = new THREE.PlaneGeometry(3.15, 1.12);
+        const btnGeo = new THREE.PlaneGeometry(2.45, 0.86);
         const btnBackMesh = new THREE.Mesh(btnGeo, applyBtnMatBack);
         btnBackMesh.position.set(0.09, -0.09, -0.18);
         btnBackMesh.renderOrder = 13;
@@ -2051,8 +4238,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         buildAll3DStations();
       }
 
-      // 12. 160 DRIFTING & TUMBLING 3D AIR SAKURA PETALS
-      const AIR_PETAL_COUNT = 160;
+      // 12. DRIFTING & TUMBLING 3D AIR SAKURA PETALS (adaptive tier budget)
+      const AIR_PETAL_COUNT = perfTier.petalCount;
       const airPetalShape = new THREE.Shape();
       airPetalShape.moveTo(0, 0.095);
       airPetalShape.lineTo(-0.075, 0.01);
@@ -2089,10 +4276,153 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
       }
 
-      // 13. DESKTOP HOVER + MOBILE TOUCH TAP RAYCASTING FOR 3D "apply" BUTTON
+      // 12B. UNDERGROUND INFINITY CASTLE REALM (LAZILY DYNAMICALLY IMPORTED)
+      let castle = null;
+      let castlePromise = null;
+      let castlePrewarmScheduled = false;
+      let castleIdleHandle = null;
+      let castleIdleIsRic = false;
+      let enteringCastlePending = false;
+
+      function ensureCastleLoaded() {
+        if (castle) return Promise.resolve(castle);
+        if (castlePromise) return castlePromise;
+        castlePromise = import('./infinityCastle')
+          .then((mod) => {
+            if (isDisposedRef.current) return null;
+            const built = mod.buildInfinityCastle(THREE, scene, renderer, {
+              halftoneGLSL,
+              commonVert,
+              textHalftoneVert,
+              textHalftoneFrag,
+              makeSoftGlowMat,
+              makeSolidHalftoneMat,
+              createCanvasTex,
+              displayFont,
+              monoFont,
+              perfTier,
+              isDisposedRef,
+              maxAnisotropy: maxAniso
+            });
+            if (isDisposedRef.current) {
+              if (built && built.castleRoot) disposeSceneTree(built.castleRoot);
+              if (built && built.descentShaftGroup) disposeSceneTree(built.descentShaftGroup);
+              return null;
+            }
+            castle = built;
+            return castle;
+          })
+          .catch((err) => {
+            castlePromise = null;
+            throw err;
+          });
+        return castlePromise;
+      }
+
+      function scheduleCastlePrewarm() {
+        if (castlePrewarmScheduled || castle || castlePromise || isDisposedRef.current) return;
+        castlePrewarmScheduled = true;
+        if (typeof window.requestIdleCallback === 'function') {
+          castleIdleIsRic = true;
+          castleIdleHandle = window.requestIdleCallback(() => {
+            castleIdleHandle = null;
+            if (!isDisposedRef.current) ensureCastleLoaded().catch(() => {});
+          }, { timeout: 2500 });
+        } else {
+          castleIdleIsRic = false;
+          castleIdleHandle = window.setTimeout(() => {
+            castleIdleHandle = null;
+            if (!isDisposedRef.current) ensureCastleLoaded().catch(() => {});
+          }, 600);
+        }
+      }
+
+      let sceneMode = 'overworld'; // 'overworld' | 'descending' | 'castle' | 'ascending'
+      let transitionT = 0;
+      const DESCENT_DURATION = 1.9;
+      const ASCENT_DURATION = 1.4;
+      const _blendBg = new THREE.Color();
+      const _blendFog = new THREE.Color();
+      const _castleBgColor = new THREE.Color(CASTLE_BG_HEX);
+      const _castleFogColor = new THREE.Color(CASTLE_FOG_HEX);
+      const _overworldFogColor = new THREE.Color(THEMES.day.fogHex);
+      const _descentStartPos = new THREE.Vector3();
+      const _descentStartQuat = new THREE.Quaternion();
+      const _ascentStartPos = new THREE.Vector3();
+      const _ascentStartQuat = new THREE.Quaternion();
+
+      function setOverworldVisibility(visible) {
+        world.visible = visible;
+        skyDome.visible = visible;
+        const isNight = THEMES[activeThemeName].isNight;
+        starField.visible = visible && isNight;
+        moonGroup.visible = visible && isNight;
+        airPetalMesh.visible = visible && petalsEnabled;
+        for (let i = 0; i < stations.length; i++) {
+          if (!visible) {
+            stations[i].group.visible = false;
+            stations[i].wasHidden = true;
+          }
+        }
+        if (applyBtnGroup && !visible) applyBtnGroup.visible = false;
+      }
+
+      function startCastleDescent() {
+        if (isDisposedRef.current || !castle || sceneMode !== 'overworld') return;
+        cancelAutoScroll();
+        _descentStartPos.copy(camera.position);
+        _descentStartQuat.copy(camera.quaternion);
+        _overworldFogColor.setHex(THEMES[activeThemeName].fogHex);
+        sceneMode = 'descending';
+        transitionT = 0;
+        isHoveringApply = false;
+        isHoveringStation = false;
+        applyButtonInteractable = false;
+        document.body.style.cursor = 'default';
+        if (applyBtnMatFront) applyBtnMatFront.uniforms.uMap.value = applyBtnTexNormal;
+
+        castle.castleRoot.visible = false;
+        castle.descentShaftGroup.visible = true;
+        document.documentElement.style.setProperty('--biwa-veil', '0');
+        if (onModeChange) onModeChange('descending');
+      }
+
+      function enterCastle() {
+        if (sceneMode !== 'overworld' || enteringCastlePending || isDisposedRef.current) return;
+        if (castle) {
+          startCastleDescent();
+          return;
+        }
+        enteringCastlePending = true;
+        ensureCastleLoaded()
+          .then((loaded) => {
+            enteringCastlePending = false;
+            if (loaded && !isDisposedRef.current && sceneMode === 'overworld') {
+              startCastleDescent();
+            }
+          })
+          .catch(() => {
+            enteringCastlePending = false;
+          });
+      }
+
+      function exitCastle() {
+        if (sceneMode !== 'castle' || !castle) return;
+        cancelAutoScroll();
+        _ascentStartPos.copy(camera.position);
+        _ascentStartQuat.copy(camera.quaternion);
+        sceneMode = 'ascending';
+        transitionT = 1.0;
+        setOverworldVisibility(true);
+        castle.descentShaftGroup.visible = true;
+        if (onModeChange) onModeChange('ascending');
+      }
+
+      // 13. DESKTOP HOVER + MOBILE TOUCH TAP RAYCASTING FOR 3D "apply" BUTTON & OVERWORLD TEXT STATIONS
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2(-99, -99);
       let isHoveringApply = false;
+      let isHoveringStation = false;
       let applyButtonInteractable = false;
       let touchStartX = 0;
       let touchStartY = 0;
@@ -2100,28 +4430,65 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       function updatePointer(clientX, clientY) {
         const rect = canvas.getBoundingClientRect();
-        pointer.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-        pointer.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+        const rw = Math.max(1, rect.width || viewportW);
+        const rh = Math.max(1, rect.height || viewportH);
+        pointer.x = ((clientX - rect.left) / rw) * 2 - 1;
+        pointer.y = -((clientY - rect.top) / rh) * 2 + 1;
+      }
+
+      function findHitClickableStation() {
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        for (let i = 0; i < stations.length; i++) {
+          const st = stations[i];
+          if (!st.group.visible || !st.hitMesh || st.currentDissolve >= 0.72) continue;
+          // Final station header only auto-scrolls if still approaching; only "apply now" descends into the Castle
+          if (st.isDestination && currentProgress >= 0.92) continue;
+
+          const hits = raycaster.intersectObject(st.hitMesh, false);
+          if (hits.length === 0) continue;
+          const hit = hits[0];
+          if (st.solidBacking && st.solidBacking.bounds && hit.uv) {
+            const b = st.solidBacking.bounds;
+            if (hit.uv.x < b.x || hit.uv.x > b.z || hit.uv.y < b.y || hit.uv.y > b.w) {
+              continue;
+            }
+          }
+          if (hit.distance < bestDist) {
+            bestDist = hit.distance;
+            bestIdx = i;
+          }
+        }
+        return bestIdx;
       }
 
       function handlePointerMove(e) {
         if (e.pointerType === 'touch') return;
-        updatePointer(e.clientX, e.clientY);
-        if (!applyBtnHitMesh || !applyButtonInteractable) {
-          if (isHoveringApply) {
+        if (sceneMode !== 'overworld') {
+          if (isHoveringApply || isHoveringStation) {
             isHoveringApply = false;
+            isHoveringStation = false;
             document.body.style.cursor = 'default';
-            if (applyBtnMatFront) applyBtnMatFront.uniforms.uMap.value = applyBtnTexNormal;
           }
           return;
         }
-
+        updatePointer(e.clientX, e.clientY);
         raycaster.setFromCamera(pointer, camera);
-        const hit = raycaster.intersectObject(applyBtnHitMesh, false).length > 0;
-        if (hit !== isHoveringApply) {
-          isHoveringApply = hit;
-          document.body.style.cursor = hit ? 'pointer' : 'default';
-          applyBtnMatFront.uniforms.uMap.value = hit ? applyBtnTexHover : applyBtnTexNormal;
+
+        const hitApply =
+          Boolean(applyBtnHitMesh && applyButtonInteractable) &&
+          raycaster.intersectObject(applyBtnHitMesh, false).length > 0;
+        const hitStation = !hitApply && findHitClickableStation() >= 0;
+
+        if (hitApply !== isHoveringApply) {
+          isHoveringApply = hitApply;
+          if (applyBtnMatFront) {
+            applyBtnMatFront.uniforms.uMap.value = hitApply ? applyBtnTexHover : applyBtnTexNormal;
+          }
+        }
+        if (hitStation !== isHoveringStation || hitApply || (!hitApply && !hitStation)) {
+          isHoveringStation = hitStation;
+          document.body.style.cursor = hitApply || hitStation ? 'pointer' : 'default';
         }
       }
 
@@ -2130,32 +4497,48 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         touchStartY = e.clientY;
       }
 
-      function tryTriggerApply(e) {
-        if (!applyBtnHitMesh || !applyButtonInteractable) return;
+      function tryTriggerInteraction(e) {
+        if (sceneMode !== 'overworld') return;
         if (e.target && e.target.closest && e.target.closest('button, a, #applyModal, header')) return;
         const now = performance.now();
         if (now - lastTriggerTime < 250) return;
 
         updatePointer(e.clientX, e.clientY);
         raycaster.setFromCamera(pointer, camera);
-        if (raycaster.intersectObject(applyBtnHitMesh, false).length > 0) {
+
+        if (applyBtnHitMesh && applyButtonInteractable) {
+          if (raycaster.intersectObject(applyBtnHitMesh, false).length > 0) {
+            lastTriggerTime = now;
+            if (onApplyClick) onApplyClick();
+            return;
+          }
+        }
+
+        const stationIdx = findHitClickableStation();
+        if (stationIdx >= 0) {
+          const st = stations[stationIdx];
           lastTriggerTime = now;
-          if (onApplyClick) onApplyClick();
+          if (currentProgress < st.stopU - 0.06) {
+            scrollToProgress(st.stopU, 850);
+          } else if (stationIdx < stations.length - 1) {
+            const nextStation = stations[stationIdx + 1];
+            scrollToProgress(nextStation.stopU, 1050);
+          }
         }
       }
 
       function handlePointerUp(e) {
         if (e.pointerType !== 'touch') return;
         const dist = Math.hypot(e.clientX - touchStartX, e.clientY - touchStartY);
-        if (dist < 14) tryTriggerApply(e);
+        if (dist < 14) tryTriggerInteraction(e);
       }
 
       window.addEventListener('pointermove', handlePointerMove);
       window.addEventListener('pointerdown', handlePointerDown);
       window.addEventListener('pointerup', handlePointerUp);
-      window.addEventListener('click', tryTriggerApply);
+      window.addEventListener('click', tryTriggerInteraction);
 
-      // 14. THEME ENGINE (RISO DAY / NIGHT), PETALS & SCROLL SYNC
+      // 14. THEME ENGINE (WARM RISO DAY / COZY LANTERN NIGHT), PETALS & SCROLL SYNC
       let petalsEnabled = true;
       let targetProgress = 0;
       let currentProgress = 0;
@@ -2168,11 +4551,15 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         skyUniforms.uSkyTop.value.copy(t.skyTop);
         skyUniforms.uSkyBottom.value.copy(t.skyBottom);
         skyUniforms.uSkyDot.value.copy(t.skyDot);
-        starField.visible = t.isNight;
-        moonGroup.visible = t.isNight;
+        skyUniforms.uSunGlow.value.copy(t.sunGlow);
+        _overworldFogColor.setHex(t.fogHex);
 
-        scene.background.setHex(t.fogHex);
-        scene.fog.color.setHex(t.fogHex);
+        if (sceneMode === 'overworld') {
+          starField.visible = t.isNight;
+          moonGroup.visible = t.isNight;
+          scene.background.setHex(t.fogHex);
+          scene.fog.color.setHex(t.fogHex);
+        }
         sharedUniforms.uFogColor.value.setHex(t.fogHex);
         sharedUniforms.uInkColor.value.copy(t.inkColor);
         sharedUniforms.uAmbientTint.value.copy(t.ambientTint);
@@ -2186,9 +4573,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         whiteLineMat.color.setHex(t.roadLineHex);
         centerDashMat.color.setHex(t.roadDashHex);
         edgeInkMat.color.setHex(t.inkHex);
+        vehicleEdgeMat.color.setHex(t.inkHex);
         barkEdgeMat.color.setHex(t.inkHex);
         solidInkMat.color.setHex(t.inkHex);
         catEyeMat.color.setHex(t.catEyeHex);
+
+        matAE86Headlight.color.setHex(t.isNight ? 0xfff4bd : 0xfef5dc);
+        matAE86Taillight.color.setHex(t.isNight ? 0xff463a : 0xc94d42);
+        matAE86TurnLight.color.setHex(t.isNight ? 0xffaa38 : 0xe69a3e);
 
         sakuraMat.uniforms.uHighlightColor.value.copy(t.sakuraHighlight);
         sakuraMat.uniforms.uMidColor.value.copy(t.sakuraMid);
@@ -2197,30 +4589,54 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         airPetalMat.color.setHex(t.airPetalHex);
         fallenPetalMats.forEach((m, idx) => m.color.setHex(t.fallenPetalHexes[idx]));
 
-        for (let i = 0; i < windowEntries.length; i++) {
-          const w = windowEntries[i];
-          w.mat.map = t.isNight ? (w.isLitAtNight ? w.nightLitTex : winTexNightOff) : winTexRiso;
-          w.mat.needsUpdate = true;
+        if (t.isNight) {
+          const litPalettes = getWinTexNightLitPalettes();
+          const offTex = getWinTexNightOff();
+          winMatShojiLit.map = litPalettes[0];
+          winMatShojiOff.map = offTex;
+          winMatRisoLit[0].map = litPalettes[0];
+          winMatRisoLit[1].map = litPalettes[1];
+          winMatRisoLit[2].map = litPalettes[2];
+          winMatRisoOff.map = offTex;
+        } else {
+          winMatShojiLit.map = winTexShojiDay;
+          winMatShojiOff.map = winTexShojiDay;
+          winMatRisoLit[0].map = winTexRiso;
+          winMatRisoLit[1].map = winTexRiso;
+          winMatRisoLit[2].map = winTexRiso;
+          winMatRisoOff.map = winTexRiso;
+        }
+        winMatShojiLit.needsUpdate = true;
+        winMatShojiOff.needsUpdate = true;
+        winMatRisoLit[0].needsUpdate = true;
+        winMatRisoLit[1].needsUpdate = true;
+        winMatRisoLit[2].needsUpdate = true;
+        winMatRisoOff.needsUpdate = true;
+
+        matLanternCream.color.setHex(t.isNight ? 0xffd278 : 0xf6e6c8);
+        matLanternRed.color.setHex(t.isNight ? 0xff6e54 : 0xc95a4c);
+        matLanternYellow.color.setHex(t.isNight ? 0xffea75 : 0xf7d265);
+        matLanternOrange.color.setHex(t.isNight ? 0xff9242 : 0xef8242);
+
+        matVendingFront.map = t.isNight ? getVendTexNight() : vendTexDay;
+        matVendingFront.needsUpdate = true;
+
+        for (let i = 0; i < themedSignMats.length; i++) {
+          const s = themedSignMats[i];
+          if (t.isNight) {
+            if (!s.nightTex && s.getNightTex) s.nightTex = s.getNightTex();
+            s.mat.map = s.nightTex || s.dayTex;
+          } else {
+            s.mat.map = s.dayTex;
+          }
+          s.mat.needsUpdate = true;
         }
 
-        const lanternHex = t.isNight ? 0xffd27a : 0xeee4d2;
-        for (let i = 0; i < lanternMats.length; i++) {
-          lanternMats[i].color.setHex(lanternHex);
-        }
+        matLampLens.color.setHex(t.isNight ? t.lampLensOnHex : t.lampLensOffHex);
 
-        const vTex = t.isNight ? vendTexNight : vendTexDay;
-        for (let i = 0; i < vendingMats.length; i++) {
-          vendingMats[i].mat.map = vTex;
-          vendingMats[i].mat.needsUpdate = true;
-        }
-
-        const lensHex = t.isNight ? t.lampLensOnHex : t.lampLensOffHex;
-        for (let i = 0; i < lampLensMats.length; i++) {
-          lampLensMats[i].color.setHex(lensHex);
-        }
-
-        for (let i = 0; i < nightOnlyMeshes.length; i++) {
-          nightOnlyMeshes[i].visible = t.isNight;
+        staticNightGlowGroup.visible = t.isNight;
+        for (let i = 0; i < dynamicNightMeshes.length; i++) {
+          dynamicNightMeshes[i].visible = t.isNight;
         }
 
         syncStationTexturesForTheme(t.isNight);
@@ -2228,118 +4644,606 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       function setPetals(enabled) {
         petalsEnabled = enabled;
-        airPetalMesh.visible = petalsEnabled;
+        airPetalMesh.visible = petalsEnabled && sceneMode === 'overworld';
       }
 
-      function syncScrollTarget() {
+      let formFocused = false;
+      let resizeTimerId = 0;
+      let autoScrollRafId = 0;
+      const isCoarsePointer =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+
+      function cancelAutoScroll() {
+        if (autoScrollRafId) {
+          cancelAnimationFrame(autoScrollRafId);
+          autoScrollRafId = 0;
+        }
+      }
+
+      function scrollToProgress(targetU, durationMs = 1000) {
+        if (isDisposedRef.current) return;
+        if (sceneMode === 'descending' || sceneMode === 'ascending') return;
+        cancelAutoScroll();
+
+        const clampedU = clamp(targetU, 0, 1);
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const targetY = Math.round(clampedU * maxScroll);
+        const startY = window.scrollY;
+        const deltaY = targetY - startY;
+
+        if (Math.abs(deltaY) < 2 || perfTier.reducedMotion || durationMs <= 0) {
+          window.scrollTo({ top: targetY, behavior: 'instant' });
+          syncScrollTarget(false);
+          return;
+        }
+
+        const startTime = performance.now();
+        const dur = Math.max(180, durationMs);
+
+        function step(now) {
+          if (isDisposedRef.current || sceneMode === 'descending' || sceneMode === 'ascending') {
+            autoScrollRafId = 0;
+            return;
+          }
+          const elapsed = now - startTime;
+          const t = clamp(elapsed / dur, 0, 1);
+          const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          const nextY = startY + deltaY * ease;
+          window.scrollTo(0, nextY);
+          const curMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          targetProgress = clamp(nextY / curMax, 0, 1);
+
+          if (t < 1) {
+            autoScrollRafId = requestAnimationFrame(step);
+          } else {
+            autoScrollRafId = 0;
+            window.scrollTo(0, targetY);
+            syncScrollTarget(false);
+          }
+        }
+
+        autoScrollRafId = requestAnimationFrame(step);
+      }
+
+      function handleKeyCancelAutoScroll(e) {
+        if (!autoScrollRafId) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'PageDown' ||
+          e.key === 'PageUp' ||
+          e.key === ' ' ||
+          e.key === 'Home' ||
+          e.key === 'End'
+        ) {
+          cancelAutoScroll();
+        }
+      }
+
+      function setFormFocused(focused) {
+        formFocused = Boolean(focused);
+      }
+
+      function syncScrollTarget(snap = false) {
+        if (sceneMode === 'descending' || sceneMode === 'ascending') return;
+        if (formFocused && perfTier.isMobile) return;
         const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
         targetProgress = clamp(window.scrollY / maxScroll, 0, 1);
+        if (snap) {
+          currentProgress = targetProgress;
+        }
       }
 
-      window.addEventListener('scroll', syncScrollTarget, { passive: true });
-      window.addEventListener('resize', updateResponsiveLayout);
-      syncScrollTarget();
+      const handleWindowScroll = () => syncScrollTarget(false);
+
+      function handleCanvasOrWindowResize() {
+        if (isDisposedRef.current) return;
+        if (resizeTimerId) {
+          window.clearTimeout(resizeTimerId);
+        }
+        resizeTimerId = window.setTimeout(() => {
+          resizeTimerId = 0;
+          if (isDisposedRef.current) return;
+          if (formFocused && (perfTier.isMobile || isCoarsePointer)) return;
+          const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+          const h = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
+          if (w === lastViewportW && h === lastViewportH) return;
+          updateResponsiveLayout();
+        }, 40);
+      }
+
+      let canvasResizeObserver = null;
+      if (typeof ResizeObserver === 'function') {
+        canvasResizeObserver = new ResizeObserver(handleCanvasOrWindowResize);
+        canvasResizeObserver.observe(canvas);
+      }
+
+      window.addEventListener('scroll', handleWindowScroll, { passive: true });
+      window.addEventListener('resize', handleCanvasOrWindowResize);
+      window.addEventListener('wheel', cancelAutoScroll, { passive: true });
+      window.addEventListener('touchstart', cancelAutoScroll, { passive: true });
+      window.addEventListener('keydown', handleKeyCancelAutoScroll);
+      syncScrollTarget(true);
       updateResponsiveLayout();
 
-      // 15. MAIN 60FPS ANIMATION LOOP
+      // 15. MAIN ANIMATION LOOP (dt-normalized, tab-paused, FPS watchdog)
       const clock = new THREE.Clock();
+      let lastFrameTime = 0;
+      let isPaused = false;
+      let lastReportedProgress = -1;
+      let lastShowScrollPrompt = true;
+      let lastShowBackToTop = false;
+
+      const castleFrameOut = {
+        progress: 0,
+        activeStopIndex: -1,
+        activeDissolve: 1,
+        activePhase: 'idle',
+        activeDepthProgress: 0,
+        currentSectionId: 'intro',
+        isInSectionJump: false,
+        jumpFromSection: null,
+        jumpToSection: null,
+        jumpProgress: 0
+      };
+
+      const isDevEnv = typeof process !== 'undefined' && process.env && process.env.NODE_ENV !== 'production';
+      const devStats = isDevEnv
+        ? {
+            tier: perfTier.tier,
+            dpr: fpsWatchdog.getCurrentDpr(),
+            mode: sceneMode,
+            drawCalls: 0,
+            triangles: 0,
+            geometries: 0,
+            textures: 0
+          }
+        : null;
+      if (devStats && typeof window !== 'undefined') {
+        window.__sceneStats = devStats;
+      }
+
+      function handleVisibilityChange() {
+        if (isDisposedRef.current) return;
+        if (document.hidden) {
+          isPaused = true;
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else if (isPaused) {
+          isPaused = false;
+          lastFrameTime = clock.getElapsedTime();
+          fpsWatchdog.reset();
+          if (!rafId) {
+            rafId = requestAnimationFrame(animate);
+          }
+        }
+      }
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      function updateFumikiriAndTrain(camZ, dt, t) {
+        if (!trainGroup) return;
+        // Keep the crossing clear & barriers raised whenever the walker is right near the rails
+        const walkerNearCrossing = camZ < -15.5 && camZ > -31.5;
+
+        if (trainState === 'idle') {
+          trainX = -62;
+          trainGroup.position.x = trainX;
+          trainGroup.visible = false;
+          if (!walkerNearCrossing) {
+            trainTimer -= dt;
+            if (trainTimer <= 0) {
+              trainState = 'warning';
+              trainTimer = 1.65;
+            }
+          }
+        } else if (trainState === 'warning') {
+          if (walkerNearCrossing) {
+            trainState = 'idle';
+            trainTimer = 3.0;
+          } else {
+            trainTimer -= dt;
+            if (trainTimer <= 0) {
+              trainState = 'passing';
+              trainX = -54;
+              trainGroup.position.x = trainX;
+              trainGroup.visible = true;
+            }
+          }
+        } else if (trainState === 'passing') {
+          const speed = walkerNearCrossing ? 34.0 : 14.5; // zip swiftly out of the way if user scrolls rapidly onto tracks!
+          trainX += speed * dt;
+          trainGroup.position.x = trainX;
+          trainGroup.visible = true;
+          if (trainX > 56) {
+            trainState = 'clearing';
+            trainTimer = 0.85;
+            trainGroup.visible = false;
+          }
+        } else if (trainState === 'clearing') {
+          trainTimer -= dt;
+          if (trainTimer <= 0) {
+            trainState = 'idle';
+            trainTimer = 8.5;
+          }
+        }
+
+        const wantBarriersDown = (trainState === 'warning' || trainState === 'passing') && !walkerNearCrossing;
+        const targetAngle = wantBarriersDown ? 0.0 : 1.42;
+        barrierAngle += (targetAngle - barrierAngle) * (1 - Math.exp(-4.5 * dt));
+        for (let i = 0; i < crossingBarrierArms.length; i++) {
+          const arm = crossingBarrierArms[i];
+          arm.pivot.rotation.z = arm.dir * barrierAngle;
+        }
+
+        // Alternating flashing red crossing beacons whenever warning or passing!
+        const beaconsActive = trainState === 'warning' || trainState === 'passing' || trainState === 'clearing';
+        const flashPhase = Math.floor(t * 2.8) % 2;
+        for (let i = 0; i < crossingBeaconLamps.length; i++) {
+          const lamp = crossingBeaconLamps[i];
+          const lit = beaconsActive && (lamp.phase === flashPhase);
+          lamp.mat.color.setHex(lit ? 0xff453a : 0x471d1a);
+        }
+        for (let i = 0; i < crossingBeaconHalos.length; i++) {
+          const halo = crossingBeaconHalos[i];
+          halo.mesh.visible = beaconsActive && (halo.phase === flashPhase);
+        }
+      }
 
       function animate() {
-        if (isDisposed) return;
+        if (isDisposedRef.current || isPaused) return;
         rafId = requestAnimationFrame(animate);
         const t = clock.getElapsedTime();
+        const dt = Math.min(0.05, Math.max(0.001, t - lastFrameTime));
+        lastFrameTime = t;
         sharedUniforms.uTime.value = t;
+        fpsWatchdog.tick(dt);
 
-        currentProgress += (targetProgress - currentProgress) * 0.085;
-        const camZ = CAM_Z_START + (CAM_Z_END - CAM_Z_START) * currentProgress;
-        camera.position.set(0, 2.75, camZ);
-        camera.rotation.set(-0.025, 0, 0);
+        if (sceneMode === 'overworld') {
+          currentProgress += (targetProgress - currentProgress) * (1 - Math.exp(-5.4 * dt));
+          const camZ = CAM_Z_START + (CAM_Z_END - CAM_Z_START) * currentProgress;
+          camera.position.set(0, CAM_EYE_Y, camZ);
+          camera.rotation.set(CAM_PITCH, 0, 0);
+          if (Math.abs(camera.fov - baseFov) > 0.05) {
+            camera.fov = baseFov;
+            camera.updateProjectionMatrix();
+          }
 
-        skyDome.position.set(0, 0, camZ);
-        starField.position.set(0, 0, camZ);
-        moonGroup.position.set(6.8, 17.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
+          skyDome.position.set(0, 0, camZ);
+          starField.position.set(0, 0, camZ);
+          moonGroup.position.set(6.8, 13.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
 
-        if (onProgress) onProgress(currentProgress);
+          updateFumikiriAndTrain(camZ, dt, t);
 
-        for (let i = 0; i < stations.length; i++) {
-          const st = stations[i];
-          const d = camZ - st.z;
-          let dissolve = 0.0;
-          let isVisible = true;
+          if (!porygonLoadStarted && currentProgress > 0.30 && triggerPorygonLoadFn) {
+            triggerPorygonLoadFn();
+          }
+          if (!castlePrewarmScheduled && currentProgress > 0.65) {
+            scheduleCastlePrewarm();
+          }
 
-          if (st.isDestination) {
-            dissolve = clamp((d - 8.5) / (18.0 - 8.5), 0.0, 1.0);
-            isVisible = dissolve < 0.995;
-            applyButtonInteractable = dissolve < 0.22;
-          } else {
-            if (d <= 0.3) {
-              dissolve = 1.0;
-              isVisible = false;
-            } else {
-              const farDissolve = i === 0 ? 0.0 : clamp((d - 16.5) / (26.0 - 16.5), 0.0, 1.0);
-              const nearDissolve = clamp((11.0 - d) / (11.0 - 0.5), 0.0, 1.0);
-              dissolve = Math.max(farDissolve, nearDissolve);
+          const showScrollPrompt = currentProgress <= 0.03;
+          const showBackToTop = currentProgress > 0.85;
+          if (
+            onOverworldThresholds &&
+            (showScrollPrompt !== lastShowScrollPrompt || showBackToTop !== lastShowBackToTop)
+          ) {
+            lastShowScrollPrompt = showScrollPrompt;
+            lastShowBackToTop = showBackToTop;
+            onOverworldThresholds({ showScrollPrompt, showBackToTop });
+          }
+
+          if (onProgress && Math.abs(currentProgress - lastReportedProgress) > 0.002) {
+            lastReportedProgress = currentProgress;
+            onProgress(currentProgress);
+          }
+
+          for (let i = 0; i < stations.length; i++) {
+            const st = stations[i];
+            const d = camZ - st.z;
+            let dissolve = 0.0;
+            let isVisible = true;
+
+            if (st.isDestination) {
+              dissolve = clamp((d - 8.5) / (18.0 - 8.5), 0.0, 1.0);
               isVisible = dissolve < 0.995;
+              applyButtonInteractable = dissolve < 0.22;
+            } else {
+              if (d <= 0.3) {
+                dissolve = 1.0;
+                isVisible = false;
+              } else {
+                const farDissolve = i === 0 ? 0.0 : clamp((d - 16.5) / (26.0 - 16.5), 0.0, 1.0);
+                const nearDissolve = clamp((11.0 - d) / (11.0 - 0.5), 0.0, 1.0);
+                dissolve = Math.max(farDissolve, nearDissolve);
+                isVisible = dissolve < 0.995;
+              }
+            }
+
+            const wasHidden = st.wasHidden;
+            st.currentDissolve = dissolve;
+            st.group.visible = isVisible;
+            if (st.isDestination && applyBtnGroup) {
+              applyBtnGroup.visible = isVisible;
+            }
+            st.wasHidden = !isVisible;
+
+            if (isVisible || !wasHidden) {
+              for (let m = 0; m < st.materials.length; m++) {
+                st.materials[m].uniforms.uDissolve.value = dissolve;
+              }
             }
           }
 
-          st.group.visible = isVisible;
-          if (st.isDestination && applyBtnGroup) {
-            applyBtnGroup.visible = isVisible;
+          if (applyBtnGroup) {
+            const targetZ = isHoveringApply ? -49.02 : -49.32;
+            applyBtnGroup.position.z += (targetZ - applyBtnGroup.position.z) * (1 - Math.exp(-12.0 * dt));
           }
 
-          for (let m = 0; m < st.materials.length; m++) {
-            st.materials[m].uniforms.uDissolve.value = dissolve;
-          }
-        }
+          if (petalsEnabled) {
+            const step60 = dt * 60;
+            for (let i = 0; i < AIR_PETAL_COUNT; i++) {
+              const p = airPetalData[i];
+              p.x += (p.vx + Math.sin(t * 1.15 + p.phase) * 0.0038) * step60;
+              p.y += p.vy * step60;
+              p.z += p.vz * step60;
+              p.rx += p.vrx * step60;
+              p.ry += p.vry * step60;
+              p.rz += p.vrz * step60;
 
-        if (applyBtnGroup) {
-          const targetZ = isHoveringApply ? -49.02 : -49.32;
-          applyBtnGroup.position.z += (targetZ - applyBtnGroup.position.z) * 0.18;
-        }
+              if (p.y < 0.25) {
+                p.y = 7.8 + Math.random() * 2.0;
+                p.x = (Math.random() - 0.35) * 7.8;
+              }
 
-        if (petalsEnabled) {
-          for (let i = 0; i < AIR_PETAL_COUNT; i++) {
-            const p = airPetalData[i];
-            p.x += p.vx + Math.sin(t * 1.15 + p.phase) * 0.0038;
-            p.y += p.vy;
-            p.z += p.vz;
-            p.rx += p.vrx;
-            p.ry += p.vry;
-            p.rz += p.vrz;
-
-            if (p.y < 0.25) {
-              p.y = 7.8 + Math.random() * 2.0;
-              p.x = (Math.random() - 0.35) * 7.8;
+              pDummy.position.set(p.x, p.y, p.z);
+              pDummy.rotation.set(p.rx, p.ry, p.rz);
+              pDummy.scale.setScalar(p.scale);
+              pDummy.updateMatrix();
+              airPetalMesh.setMatrixAt(i, pDummy.matrix);
             }
-
-            pDummy.position.set(p.x, p.y, p.z);
-            pDummy.rotation.set(p.rx, p.ry, p.rz);
-            pDummy.scale.setScalar(p.scale);
-            pDummy.updateMatrix();
-            airPetalMesh.setMatrixAt(i, pDummy.matrix);
+            airPetalMesh.instanceMatrix.needsUpdate = true;
           }
-          airPetalMesh.instanceMatrix.needsUpdate = true;
+        } else if ((sceneMode === 'descending' || sceneMode === 'ascending') && castle) {
+          if (sceneMode === 'descending') {
+            transitionT = Math.min(1, transitionT + dt / DESCENT_DURATION);
+          } else {
+            transitionT = Math.max(0, transitionT - dt / ASCENT_DURATION);
+          }
+
+          const pose = castle.evaluateDescentTransition(transitionT);
+          if (sceneMode === 'descending' && transitionT < 0.24) {
+            const blend = clamp(transitionT / 0.24, 0, 1);
+            const easeBlend = 1 - Math.pow(1 - blend, 3);
+            camera.position.copy(_descentStartPos).lerp(pose.position, easeBlend);
+            camera.quaternion.copy(_descentStartQuat).slerp(pose.quaternion, easeBlend);
+          } else if (sceneMode === 'ascending' && transitionT > 0.72) {
+            const blend = clamp((transitionT - 0.72) / 0.28, 0, 1);
+            const easeBlend = blend * blend * (3 - 2 * blend);
+            camera.position.copy(pose.position).lerp(_ascentStartPos, easeBlend);
+            camera.quaternion.copy(pose.quaternion).slerp(_ascentStartQuat, easeBlend);
+          } else {
+            camera.position.copy(pose.position);
+            camera.quaternion.copy(pose.quaternion);
+          }
+          camera.fov = baseFov + pose.fovBoost;
+          camera.updateProjectionMatrix();
+
+          document.documentElement.style.setProperty(
+            '--biwa-veil',
+            (pose.veilOpacity || 0).toFixed(3)
+          );
+
+          const stationFade = clamp(transitionT / 0.24, 0, 1);
+          for (let i = 0; i < stations.length; i++) {
+            const st = stations[i];
+            if (st.isDestination) {
+              st.wasHidden = false;
+              for (let m = 0; m < st.materials.length; m++) {
+                st.materials[m].uniforms.uDissolve.value = stationFade;
+              }
+            }
+          }
+          if (applyBtnGroup) {
+            applyBtnGroup.visible = stationFade < 0.92;
+            if (applyBtnMatFront) applyBtnMatFront.uniforms.uDissolve.value = stationFade;
+            if (applyBtnMatBack) applyBtnMatBack.uniforms.uDissolve.value = stationFade;
+          }
+
+          const atm = pose.atmosphereBlend;
+          _blendBg.copy(_overworldFogColor).lerp(_castleBgColor, atm);
+          _blendFog.copy(_overworldFogColor).lerp(_castleFogColor, atm);
+          scene.background.copy(_blendBg);
+          scene.fog.color.copy(_blendFog);
+          scene.fog.density = THREE.MathUtils.lerp(0.0112, 0.0096, atm);
+
+          // Clean street-to-shaft handoff: hide Sakura Street the exact instant camera drops into the open trapdoor
+          // (zero asphalt underside clipping!), and only reveal Castle interior once inside the shaft!
+          const belowStreet = Boolean(pose.belowStreet || camera.position.y < -0.18);
+          world.visible = !belowStreet;
+          skyDome.visible = !belowStreet;
+          const isNightNow = THEMES[activeThemeName].isNight;
+          starField.visible = !belowStreet && isNightNow;
+          moonGroup.visible = !belowStreet && isNightNow;
+          airPetalMesh.visible = !belowStreet && petalsEnabled;
+          castle.castleRoot.visible = belowStreet;
+          castle.updateCastleEffects(camera, t, dt, 1.0);
+
+          if (sceneMode === 'descending' && transitionT >= 1) {
+            sceneMode = 'castle';
+            document.documentElement.style.setProperty('--biwa-veil', '0');
+            setOverworldVisibility(false);
+            castle.castleRoot.visible = true;
+            castle.descentShaftGroup.visible = false;
+            scene.background.copy(_castleBgColor);
+            scene.fog.color.copy(_castleFogColor);
+            scene.fog.density = 0.0115;
+            targetProgress = 0;
+            currentProgress = 0;
+            if (onModeChange) onModeChange('castle');
+          } else if (sceneMode === 'ascending' && transitionT <= 0) {
+            sceneMode = 'overworld';
+            document.documentElement.style.setProperty('--biwa-veil', '0');
+            castle.castleRoot.visible = false;
+            castle.descentShaftGroup.visible = false;
+            setOverworldVisibility(true);
+            const curTheme = THEMES[activeThemeName];
+            scene.background.setHex(curTheme.fogHex);
+            scene.fog.color.setHex(curTheme.fogHex);
+            scene.fog.density = 0.0112;
+            camera.fov = baseFov;
+            camera.updateProjectionMatrix();
+            targetProgress = 1;
+            currentProgress = 1;
+            if (onModeChange) onModeChange('overworld');
+          }
+        } else if (sceneMode === 'castle' && castle) {
+          currentProgress += (targetProgress - currentProgress) * (1 - Math.exp(-6.0 * dt));
+          const state = castle.evaluateCastleState(currentProgress, t);
+
+          camera.position.copy(state.position);
+          camera.quaternion.copy(state.quaternion);
+          const desiredFov = baseFov + state.fovBoost;
+          if (Math.abs(camera.fov - desiredFov) > 0.04) {
+            camera.fov = desiredFov;
+            camera.updateProjectionMatrix();
+          }
+
+          const cardFocusAmt = state.isInSectionJump || state.activeStopIndex < 0
+            ? 0.0
+            : clamp(1.0 - state.activeDissolve, 0, 1);
+          castle.updateCastleEffects(camera, t, dt, cardFocusAmt);
+
+          if (onCastleFrame) {
+            castleFrameOut.progress = currentProgress;
+            castleFrameOut.activeStopIndex = state.activeStopIndex;
+            castleFrameOut.activeDissolve = state.activeDissolve;
+            castleFrameOut.activePhase = state.activePhase;
+            castleFrameOut.activeDepthProgress = state.activeDepthProgress;
+            castleFrameOut.currentSectionId = state.currentSectionId;
+            castleFrameOut.isInSectionJump = state.isInSectionJump;
+            castleFrameOut.jumpFromSection = state.jumpFromSection;
+            castleFrameOut.jumpToSection = state.jumpToSection;
+            castleFrameOut.jumpProgress = state.jumpProgress;
+            onCastleFrame(castleFrameOut);
+          }
         }
 
         renderer.render(scene, camera);
+
+        if (devStats) {
+          devStats.dpr = fpsWatchdog.getCurrentDpr();
+          devStats.mode = sceneMode;
+          devStats.drawCalls = renderer.info.render.calls;
+          devStats.triangles = renderer.info.render.triangles;
+          devStats.geometries = renderer.info.memory.geometries;
+          devStats.textures = renderer.info.memory.textures;
+        }
       }
 
-      animate();
+      if (document.hidden) {
+        isPaused = true;
+      } else {
+        animate();
+      }
+
+      function safeDisposeTex(tex) {
+        if (!tex) return;
+        try {
+          tex.dispose();
+        } catch {
+          // ignore
+        }
+      }
 
       return {
         applyTheme,
         setPetals,
+        setFormFocused,
+        enterCastle,
+        exitCastle,
+        scrollToProgress,
+        syncScrollNow: (snap = false) => syncScrollTarget(snap),
         dispose() {
-          isDisposed = true;
-          cancelAnimationFrame(rafId);
-          window.removeEventListener('scroll', syncScrollTarget);
-          window.removeEventListener('resize', updateResponsiveLayout);
+          isDisposedRef.current = true;
+          cancelAutoScroll();
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          if (resizeTimerId) {
+            window.clearTimeout(resizeTimerId);
+            resizeTimerId = 0;
+          }
+          if (canvasResizeObserver) {
+            canvasResizeObserver.disconnect();
+            canvasResizeObserver = null;
+          }
+          if (porygonIdleHandle !== null) {
+            if (porygonIdleIsRic && typeof window.cancelIdleCallback === 'function') {
+              window.cancelIdleCallback(porygonIdleHandle);
+            } else {
+              window.clearTimeout(porygonIdleHandle);
+            }
+            porygonIdleHandle = null;
+          }
+          if (castleIdleHandle !== null) {
+            if (castleIdleIsRic && typeof window.cancelIdleCallback === 'function') {
+              window.cancelIdleCallback(castleIdleHandle);
+            } else {
+              window.clearTimeout(castleIdleHandle);
+            }
+            castleIdleHandle = null;
+          }
+
+          window.removeEventListener('scroll', handleWindowScroll);
+          window.removeEventListener('resize', handleCanvasOrWindowResize);
+          window.removeEventListener('wheel', cancelAutoScroll);
+          window.removeEventListener('touchstart', cancelAutoScroll);
+          window.removeEventListener('keydown', handleKeyCancelAutoScroll);
           window.removeEventListener('pointermove', handlePointerMove);
           window.removeEventListener('pointerdown', handlePointerDown);
           window.removeEventListener('pointerup', handlePointerUp);
-          window.removeEventListener('click', tryTriggerApply);
+          window.removeEventListener('click', tryTriggerInteraction);
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
           document.body.style.cursor = 'default';
+
+          disposeSceneTree(scene);
+
+          // Dispose any unattached lazy/swapped textures (day or night variants)
+          safeDisposeTex(winTexRiso);
+          safeDisposeTex(winTexShojiDay);
+          safeDisposeTex(_winTexNightOff);
+          if (_winTexNightLitPalettes) {
+            for (let i = 0; i < _winTexNightLitPalettes.length; i++) {
+              safeDisposeTex(_winTexNightLitPalettes[i]);
+            }
+          }
+          safeDisposeTex(vendTexDay);
+          safeDisposeTex(_vendTexNight);
+          for (let i = 0; i < themedSignMats.length; i++) {
+            safeDisposeTex(themedSignMats[i].dayTex);
+            safeDisposeTex(themedSignMats[i].nightTex);
+          }
+          for (let i = 0; i < stations.length; i++) {
+            if (stations[i].disposeTextures) stations[i].disposeTextures();
+          }
+          safeDisposeTex(applyBtnTexNormal);
+          safeDisposeTex(applyBtnTexHover);
+          safeDisposeTex(dummySolidTex);
+
+          if (castle && typeof castle.dispose === 'function') {
+            castle.dispose();
+          }
+
+          if (devStats && typeof window !== 'undefined' && window.__sceneStats === devStats) {
+            delete window.__sceneStats;
+          }
+
           renderer.dispose();
         }
       };

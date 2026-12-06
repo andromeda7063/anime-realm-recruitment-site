@@ -3,42 +3,272 @@
 @tailwind utilities;
 
 :root {
-  --paper: #f6efe2;
-  --ink: #1b2248;
-  --pink: #ff94de;
-  --pink-hover: #ff73d4;
-  --card-bg: rgba(255, 249, 238, 0.96);
-  --frame-ink: #1b2248;
+  --paper: #fbf1dc;
+  --ink: #2c221d;
+  --pink: #edb8c4;
+  --pink-hover: #dfa1af;
+  --card-bg: rgba(251, 241, 220, 0.96);
+  --frame-ink: #2c221d;
 }
 
 [data-theme="night"] {
-  --paper: #090d1e;
-  --ink: #fff7e8;
+  --paper: #0b0f22;
+  --ink: #fff5df;
   --pink: #ff9ee5;
   --pink-hover: #ff7ede;
-  --card-bg: rgba(15, 21, 44, 0.94);
-  --frame-ink: #070a16;
+  --card-bg: rgba(18, 22, 46, 0.94);
+  --frame-ink: #080916;
+}
+
+[data-theme="castle"] {
+  --paper: #100608;
+  --ink: #faeed8;
+  --pink: #f4b459;
+  --pink-hover: #ffd17a;
+  --card-bg: rgba(18, 10, 12, 0.94);
+  --frame-ink: #070304;
+  --castle-gold: #f4b459;
+  --castle-crimson: #d94e34;
+  --castle-blush: #edb8c4;
+  --castle-indigo: #101b30;
+  --castle-washi: #fbf1dc;
+  --castle-ink: #211613;
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: auto; background-color: var(--paper); }
+html { scroll-behavior: auto; background-color: var(--paper); overscroll-behavior-y: none; }
 body {
   margin: 0;
   padding: 0;
   width: 100%;
   overflow-x: hidden;
+  overscroll-behavior-y: none;
   background-color: var(--paper);
   color: var(--ink);
   font-family: var(--font-syne), sans-serif;
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 0.35s ease, color 0.35s ease;
 }
 
-#sceneCanvas { touch-action: pan-y; }
-#scrollTrack { position: relative; width: 100%; height: 600vh; pointer-events: none; }
+#sceneCanvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+  display: block;
+  touch-action: pan-y;
+}
+#scrollTrack { position: relative; width: 100%; height: 600vh; height: 600svh; pointer-events: none; }
+#scrollTrack.castle-track { height: 2650vh; height: 2650svh; }
+
 .font-display { font-family: var(--font-display), sans-serif; letter-spacing: -0.025em; }
 .font-mono-tech { font-family: var(--font-mono), monospace; }
-.comic-frame { position: fixed; inset: 0; z-index: 2; pointer-events: none; box-shadow: inset 0 0 0 4px var(--frame-ink); transition: box-shadow 0.25s ease; }
+.writing-vertical { writing-mode: vertical-rl; text-orientation: upright; }
+
+.comic-frame { position: fixed; inset: 0; z-index: 2; pointer-events: none; box-shadow: inset 0 0 0 4px var(--frame-ink); transition: box-shadow 0.35s ease; }
 .manga-tag { background-color: var(--card-bg); color: var(--ink); border: 2.5px solid var(--ink); box-shadow: 4px 4px 0px var(--ink); transition: all 0.2s ease; }
 .manga-panel { background-color: var(--card-bg); color: var(--ink); border: 3px solid var(--ink); box-shadow: 7px 7px 0px var(--ink); }
+
+/* ============================================================================
+   INFINITY CASTLE EDITORIAL MANGA PRINT SYSTEM
+   3-Layer Offset Print Shells matching Sakura Street's Risograph DNA,
+   with distinct colorways & graphic textures per Castle Wing!
+   ============================================================================ */
+
+.castle-stacked-shell {
+  position: relative;
+  isolation: isolate;
+}
+.castle-stacked-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate(11px, 11px);
+  background: #060204;
+  border: 2px solid #060204;
+  z-index: -2;
+  pointer-events: none;
+}
+.castle-stacked-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate(5.5px, 5.5px);
+  background: var(--shell-accent, #d94e34);
+  border: 2.5px solid #090406;
+  z-index: -1;
+  pointer-events: none;
+  transition: background-color 0.25s ease;
+}
+
+/* Wing-specific 3-layer offset accent colors */
+.castle-wing-intro  { --shell-accent: #d94832; }
+.castle-wing-A      { --shell-accent: #c93828; }
+.castle-wing-B      { --shell-accent: #e06a78; }
+.castle-wing-C      { --shell-accent: #38c49e; }
+.castle-wing-D      { --shell-accent: #edb8c4; }
+.castle-wing-submit { --shell-accent: #52b8f5; }
+
+/* Traditional Japanese & Manga Graphic Print Patterns */
+.pattern-halftone-ink {
+  background-image: radial-gradient(rgba(33, 22, 19, 0.14) 1.25px, transparent 1.35px);
+  background-size: 7px 7px;
+}
+.pattern-halftone-gold {
+  background-image: radial-gradient(rgba(244, 180, 89, 0.18) 1.2px, transparent 1.35px);
+  background-size: 7px 7px;
+}
+.pattern-sketch-grid {
+  background-image:
+    linear-gradient(to right, rgba(24, 19, 18, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 19, 18, 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.pattern-pencil-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(24, 19, 18, 0.14) 0px,
+    rgba(24, 19, 18, 0.14) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+}
+.pattern-washi-lines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 27px,
+    rgba(33, 22, 19, 0.08) 27px,
+    rgba(33, 22, 19, 0.08) 28px
+  );
+}
+.pattern-lotus-ripple {
+  background-image: radial-gradient(rgba(124, 230, 200, 0.14) 1.2px, transparent 1.3px);
+  background-size: 8px 8px;
+}
+
+/* True 45-degree staggered halftone alpha mask (matches Surface WebGL textHalftoneFrag!) */
+.castle-halftone-mask-active {
+  -webkit-mask-image:
+    radial-gradient(circle at center, #000 var(--ht-r, 5.2px), transparent calc(var(--ht-r, 5.2px) + 0.65px)),
+    radial-gradient(circle at center, #000 var(--ht-r, 5.2px), transparent calc(var(--ht-r, 5.2px) + 0.65px));
+  mask-image:
+    radial-gradient(circle at center, #000 var(--ht-r, 5.2px), transparent calc(var(--ht-r, 5.2px) + 0.65px)),
+    radial-gradient(circle at center, #000 var(--ht-r, 5.2px), transparent calc(var(--ht-r, 5.2px) + 0.65px));
+  -webkit-mask-size: 10px 10px;
+  mask-size: 10px 10px;
+  -webkit-mask-position: 0 0, 5px 5px;
+  mask-position: 0 0, 5px 5px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+}
+
+/* Wing-specific Input Styles (high legibility, zero generic SaaS dark boxes) */
+.castle-input-washi {
+  width: 100%;
+  background: #fffaf0;
+  color: #1f1411;
+  border: 2.5px solid #211613;
+  padding: 0.8rem 0.95rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.94rem;
+  line-height: 1.55;
+  outline: none;
+  box-shadow: 3px 3px 0px rgba(33, 22, 19, 0.18);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.castle-input-washi::placeholder { color: rgba(33, 22, 19, 0.40); }
+.castle-input-washi:focus {
+  border-color: #c93828;
+  background: #ffffff;
+  box-shadow: 4px 4px 0px #c93828;
+}
+
+.castle-input-sketch {
+  width: 100%;
+  background: #fffdf8;
+  color: #181312;
+  border: 2px solid #181312;
+  padding: 0.85rem 1rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.92rem;
+  line-height: 1.58;
+  outline: none;
+  box-shadow: 3px 3px 0px rgba(24, 19, 18, 0.20);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.castle-input-sketch::placeholder { color: rgba(24, 19, 18, 0.42); }
+.castle-input-sketch:focus {
+  border-color: #c93828;
+  box-shadow: 4px 4px 0px #c93828;
+}
+
+.castle-input-lotus {
+  width: 100%;
+  background: #faf3e4;
+  color: #102024;
+  border: 2.5px solid #0b2429;
+  padding: 0.85rem 1rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.92rem;
+  line-height: 1.58;
+  outline: none;
+  box-shadow: 4px 4px 0px #38c49e;
+  transition: box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.castle-input-lotus::placeholder { color: rgba(16, 32, 36, 0.44); }
+.castle-input-lotus:focus {
+  background: #ffffff;
+  box-shadow: 5px 5px 0px #f06834;
+}
+
+.castle-input-folio {
+  width: 100%;
+  background: rgba(18, 10, 12, 0.86);
+  color: #fff6e6;
+  border: 2px solid rgba(232, 194, 107, 0.48);
+  padding: 0.85rem 1rem;
+  font-family: var(--font-mono), monospace;
+  font-size: 0.92rem;
+  line-height: 1.58;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.castle-input-folio::placeholder { color: rgba(237, 184, 196, 0.40); }
+.castle-input-folio:focus {
+  border-color: #edb8c4;
+  box-shadow: 4px 4px 0px #e8c26b;
+}
+
+.castle-hanko {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #c83a28;
+  color: #fff5e0;
+  border: 2px solid #faeed8;
+  box-shadow: 3px 3px 0px #060204;
+  font-family: serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.castle-hanko-ink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #c93828;
+  color: #fff7e6;
+  border: 2px solid #211613;
+  box-shadow: 3px 3px 0px #211613;
+  font-family: serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
 @keyframes floatPrompt { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
 .scroll-prompt-anim { animation: floatPrompt 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .scroll-prompt-anim { animation: none; transform: translateX(-50%); }
+}

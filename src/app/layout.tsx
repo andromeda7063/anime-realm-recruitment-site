@@ -7,13 +7,14 @@ const syne = Syne({ weight: ['700', '800'], subsets: ['latin'], variable: '--fon
 const spaceMono = Space_Mono({ weight: ['400', '700'], subsets: ['latin'], variable: '--font-mono' });
 
 export const metadata: Metadata = {
-  title: 'anime club // tech team',
-  description: 'Scroll-driven 3D manga Sakura Street recruitment landing page for the Anime Club Tech Team.',
+  title: 'anime realm // tech team',
+  description: 'Scroll-driven 3D manga Sakura Street recruitment landing page for the Anime Realm Tech Team.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
