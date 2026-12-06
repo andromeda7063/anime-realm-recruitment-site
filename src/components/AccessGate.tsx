@@ -358,6 +358,16 @@ export default function AccessGate({
                   </p>
                 </div>
               )}
+
+              <div className="mt-4 pt-3 border-t border-[#2c221d]/15 flex items-center justify-center gap-3 font-mono-tech text-[10px] uppercase tracking-[0.12em] text-[#6c5244]">
+                <a href="/privacy" className="underline underline-offset-2 hover:text-[#c93828]">
+                  Privacy Policy
+                </a>
+                <span aria-hidden="true">·</span>
+                <a href="/tos" className="underline underline-offset-2 hover:text-[#c93828]">
+                  Terms of Service
+                </a>
+              </div>
             </div>
           </div>
         </div>

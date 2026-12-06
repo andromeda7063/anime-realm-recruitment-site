@@ -6,9 +6,14 @@ const archivoBlack = Archivo_Black({ weight: '400', subsets: ['latin'], variable
 const syne = Syne({ weight: ['700', '800'], subsets: ['latin'], variable: '--font-syne' });
 const spaceMono = Space_Mono({ weight: ['400', '700'], subsets: ['latin'], variable: '--font-mono' });
 
+const googleSiteVerification = (process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || '').trim();
+
 export const metadata: Metadata = {
   title: 'anime realm // tech team',
   description: 'Scroll-driven 3D manga Sakura Street recruitment landing page for the Anime Realm Tech Team.',
+  ...(googleSiteVerification
+    ? { verification: { google: googleSiteVerification } }
+    : {}),
 };
 
 export const viewport: Viewport = {
