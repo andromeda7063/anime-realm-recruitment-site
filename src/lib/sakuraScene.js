@@ -55,10 +55,16 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           roadDashHex: 0xf9f0df,
           curbHex: 0xefe2cc,
           groundHex: 0xf4e8d3,
-          sakuraHighlight: new THREE.Color(0xfff0f2),
-          sakuraMid: new THREE.Color(0xf4c8d1),
-          sakuraShadow: new THREE.Color(0xd492a2),
-          sakuraEdgeHex: 0x573a40,
+          sakuraHighlight: new THREE.Color(0xfff1f4),
+          sakuraMid: new THREE.Color(0xf5c4d0),
+          sakuraShadow: new THREE.Color(0xd992a6),
+          sakuraPaleHighlight: new THREE.Color(0xfff9fa),
+          sakuraPaleMid: new THREE.Color(0xfadce3),
+          sakuraPaleShadow: new THREE.Color(0xe2aab8),
+          sakuraDeepHighlight: new THREE.Color(0xffe4ec),
+          sakuraDeepMid: new THREE.Color(0xee9fb5),
+          sakuraDeepShadow: new THREE.Color(0xc9708a),
+          sakuraEdgeHex: 0x5d3d45,
           airPetalHex: 0xf5c6d0,
           fallenPetalHexes: [0xfde2e7, 0xefb7c4, 0xd88fa2],
           lampLensOffHex: 0xf2e4c8,
@@ -85,7 +91,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           groundHex: 0x1a1e35,
           sakuraHighlight: new THREE.Color(0xf0b8d8),
           sakuraMid: new THREE.Color(0xb87ba8),
-          sakuraShadow: new THREE.Color(0x5c3a68),
+          sakuraShadow: new THREE.Color(0x5e3b6c),
+          sakuraPaleHighlight: new THREE.Color(0xf7d0e6),
+          sakuraPaleMid: new THREE.Color(0xc992bc),
+          sakuraPaleShadow: new THREE.Color(0x754e82),
+          sakuraDeepHighlight: new THREE.Color(0xe69bc6),
+          sakuraDeepMid: new THREE.Color(0xa15f92),
+          sakuraDeepShadow: new THREE.Color(0x4c2b59),
           sakuraEdgeHex: 0x1c1028,
           airPetalHex: 0xf2bfe2,
           fallenPetalHexes: [0xcf94be, 0xa16a98, 0x704675],
@@ -689,26 +701,28 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, uLightDir);
-          float light = clamp(NdotL * 0.55 + 0.52, 0.0, 1.0);
+          // Gentle sunlit translucency lift so undersides of overhead sakura canopies glow warmly instead of muddying
+          float backGlow = (1.0 - uNightFactor) * 0.12 * clamp(-N.y * 0.55 + 0.45, 0.0, 1.0);
+          float light = clamp(NdotL * 0.52 + 0.52 + backGlow, 0.0, 1.0);
 
           vec3 col;
-          if (light > 0.62) {
+          if (light > 0.64) {
             col = uHighlightColor;
-          } else if (light > 0.34) {
-            float midDot = screenHalftone(5.0, 0.25);
-            col = mix(uMidColor, uShadowColor, midDot * 0.46);
+          } else if (light > 0.36) {
+            float midDot = screenHalftone(5.0, 0.24);
+            col = mix(uMidColor, uShadowColor, midDot * 0.42);
           } else {
-            float shDot = screenHalftone(5.0, 0.38);
-            vec3 darkRose = mix(uShadowColor, uInkColor, 0.40);
-            col = mix(uShadowColor, darkRose, shDot * 0.74);
+            float shDot = screenHalftone(5.0, 0.36);
+            vec3 darkRose = mix(uShadowColor, uInkColor, mix(0.24, 0.42, uNightFactor));
+            col = mix(uShadowColor, darkRose, shDot * 0.70);
           }
 
           float ndotv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
-          float rim = 1.0 - smoothstep(0.13, 0.26, ndotv);
+          float rim = 1.0 - smoothstep(0.12, 0.25, ndotv);
           if (uNightFactor > 0.5) {
             col = mix(col, vec3(0.98, 0.84, 0.94), rim * 0.30);
           } else {
-            col = mix(col, uInkColor, rim * 0.58);
+            col = mix(col, uInkColor, rim * 0.40);
           }
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
@@ -1017,7 +1031,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const matStone = makeArchMat(0xd8cab6, 0, 1, 5.2);
       const matRoof = makeArchMat(0x4c403c, 2, 15, 4.6);
       const matTerracottaRoof = makeArchMat(0x9b5a49, 2, 15, 4.7);
-      const matBark = makeArchMat(0x4c3a32, 0, 1, 4.8);
+      const matBark = makeArchMat(0x523e36, 0, 1, 4.8);
+      const matBarkAged = makeArchMat(0x635048, 0, 1, 4.9);
+      const matBarkDark = makeArchMat(0x42312b, 0, 1, 4.8);
       const matPole = makeArchMat(0xe6dac6, 0, 1, 5.2);
       const matMetalArm = makeArchMat(0x887d76, 0, 1, 5.2);
       const matShrub = makeArchMat(0x899a6d, 0, 1, 4.8);
@@ -1073,21 +1089,40 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const matLanternOrange = new THREE.MeshBasicMaterial({ color: 0xef8242 });
       const matLampLens = new THREE.MeshBasicMaterial({ color: THEMES.day.lampLensOffHex });
 
-      const sakuraMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uHighlightColor: { value: THEMES.day.sakuraHighlight.clone() },
-          uMidColor: { value: THEMES.day.sakuraMid.clone() },
-          uShadowColor: { value: THEMES.day.sakuraShadow.clone() },
-          uInkColor: sharedUniforms.uInkColor,
-          uLightDir: sharedUniforms.uLightDir,
-          uFogColor: sharedUniforms.uFogColor,
-          uFogDensitySq: sharedUniforms.uFogDensitySq,
-          uNightFactor: sharedUniforms.uNightFactor
-        },
-        vertexShader: sakuraVert,
-        fragmentShader: sakuraLowPolyFrag
-      });
-      sakuraMat.userData.noUv = true;
+      function makeSakuraMat(hiCol, midCol, shCol) {
+        const m = new THREE.ShaderMaterial({
+          uniforms: {
+            uHighlightColor: { value: hiCol.clone() },
+            uMidColor: { value: midCol.clone() },
+            uShadowColor: { value: shCol.clone() },
+            uInkColor: sharedUniforms.uInkColor,
+            uLightDir: sharedUniforms.uLightDir,
+            uFogColor: sharedUniforms.uFogColor,
+            uFogDensitySq: sharedUniforms.uFogDensitySq,
+            uNightFactor: sharedUniforms.uNightFactor
+          },
+          vertexShader: sakuraVert,
+          fragmentShader: sakuraLowPolyFrag
+        });
+        m.userData.noUv = true;
+        return m;
+      }
+
+      const sakuraMat = makeSakuraMat(
+        THEMES.day.sakuraHighlight,
+        THEMES.day.sakuraMid,
+        THEMES.day.sakuraShadow
+      );
+      const sakuraPaleMat = makeSakuraMat(
+        THEMES.day.sakuraPaleHighlight,
+        THEMES.day.sakuraPaleMid,
+        THEMES.day.sakuraPaleShadow
+      );
+      const sakuraDeepMat = makeSakuraMat(
+        THEMES.day.sakuraDeepHighlight,
+        THEMES.day.sakuraDeepMid,
+        THEMES.day.sakuraDeepShadow
+      );
 
       const roadMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -1124,7 +1159,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const sakuraEdgeMat = new THREE.LineBasicMaterial({
         color: THEMES.day.sakuraEdgeHex,
         transparent: true,
-        opacity: 0.24
+        opacity: 0.28
       });
       const solidInkMat = new THREE.MeshBasicMaterial({ color: THEMES.day.inkHex });
 
@@ -3671,8 +3706,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         addCable(a.clone().add(new THREE.Vector3(0, -0.74, 0)), b.clone().add(new THREE.Vector3(0, -0.74, 0)), 0.64);
       }
 
-      // 9. LUSH OVERARCHING & WEEPING LOW-POLY SAKURA CANOPY TUNNEL (Photos 1, 2, 3!)
-      function createLowPolyCanopyGeo(type, seed) {
+      // 9. LUSH SCULPTED LOW-POLY SAKURA TREES (6 Unique Botanical Archetypes)
+      // Combines organically sculpted low-poly Dodecahedron + Icosahedron blossom puffs
+      // so every tree forms lush, billowing anime sakura clouds with crisp comic halftone facets.
+      function createSculptedSakuraGeo(type, seed) {
         const baseGeo = type === 'dodeca'
           ? new THREE.DodecahedronGeometry(1, 0)
           : new THREE.IcosahedronGeometry(1, 1);
@@ -3683,7 +3720,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           v.fromBufferAttribute(pos, i);
           const hash = Math.sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719 + seed) * 43758.5453;
           const n = (hash - Math.floor(hash)) * 2 - 1;
-          v.multiplyScalar(1 + n * 0.075);
+          const amp = type === 'dodeca' ? 0.068 : 0.082;
+          // Gentle organic puffiness (fuller upper crown, softly tucked underside)
+          const dome = v.y > 0 ? 1.04 : 0.94;
+          v.multiplyScalar(1 + n * amp);
+          v.y *= dome;
           pos.setXYZ(i, v.x, v.y, v.z);
         }
 
@@ -3693,21 +3734,43 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return flatGeo;
       }
 
-      const lowPolyCanopyGeos = [
-        createLowPolyCanopyGeo('ico', 1.1),
-        createLowPolyCanopyGeo('dodeca', 2.7),
-        createLowPolyCanopyGeo('ico', 4.3),
-        createLowPolyCanopyGeo('dodeca', 6.9)
+      const sakuraCloudGeos = [
+        createSculptedSakuraGeo('dodeca', 1.7),
+        createSculptedSakuraGeo('ico', 3.1),
+        createSculptedSakuraGeo('dodeca', 5.3),
+        createSculptedSakuraGeo('ico', 7.9),
+        createSculptedSakuraGeo('dodeca', 11.3),
+        createSculptedSakuraGeo('ico', 14.7)
       ];
-      const lowPolyCanopyEdgeGeos = lowPolyCanopyGeos.map((g) => new THREE.EdgesGeometry(g, 36));
+      const sakuraCloudEdgeGeos = sakuraCloudGeos.map((g) => new THREE.EdgesGeometry(g, 35));
 
-      function createContinuousLimbGeometry(points, rStart, rEnd, radialSegments = 6, rootFlare = false) {
+      function makeTreeRng(seed) {
+        let a = (seed * 2654435761) >>> 0;
+        return () => {
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function createContinuousLimbGeometry(
+        points,
+        rStart,
+        rEnd,
+        radialSegments = 6,
+        rootFlare = false,
+        twistTotal = 0.0
+      ) {
         const nPts = points.length;
         const radii = [];
         for (let i = 0; i < nPts; i++) {
           const u = i / Math.max(1, nPts - 1);
-          let r = rStart + (rEnd - rStart) * Math.pow(u, 0.85);
-          if (rootFlare && i === 0) r *= 1.22;
+          let r = rStart + (rEnd - rStart) * Math.pow(u, 0.80);
+          if (rootFlare && u < 0.22) {
+            const flareT = 1.0 - u / 0.22;
+            r *= 1.0 + 0.42 * flareT * flareT;
+          }
           radii.push(r);
         }
 
@@ -3742,8 +3805,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
           const r = radii[i];
           const c = points[i];
+          const twist = (i / Math.max(1, nPts - 1)) * twistTotal;
           for (let s = 0; s < radialSegments; s++) {
-            const theta = (s / radialSegments) * Math.PI * 2;
+            const theta = (s / radialSegments) * Math.PI * 2 + twist;
             const cosT = Math.cos(theta);
             const sinT = Math.sin(theta);
             positions.push(
@@ -3784,12 +3848,761 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         return flatGeo;
       }
 
-      function createContinuousLimbMesh(points, rStart, rEnd, radialSegments = 6, rootFlare = false) {
-        const geo = createContinuousLimbGeometry(points, rStart, rEnd, radialSegments, rootFlare);
-        const mesh = new THREE.Mesh(geo, matBark);
-        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), barkEdgeMat));
+      function addSplineLimb(tree, controlPts, rStart, rEnd, opts = {}) {
+        const {
+          steps = 7,
+          radialSegments = 6,
+          rootFlare = false,
+          twist = 0.35,
+          barkMat = matBark,
+          embedDist = 0.0
+        } = opts;
+        const pts = controlPts.map((p) => p.clone());
+        if (embedDist > 0 && pts.length >= 2) {
+          const dir = new THREE.Vector3().subVectors(pts[1], pts[0]).normalize();
+          pts.unshift(pts[0].clone().addScaledVector(dir, -embedDist));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+        const sampled = curve.getPoints(steps);
+        const geo = createContinuousLimbGeometry(
+          sampled,
+          rStart,
+          rEnd,
+          radialSegments,
+          rootFlare,
+          twist
+        );
+        const mesh = new THREE.Mesh(geo, barkMat);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 26), barkEdgeMat));
+        tree.add(mesh);
+        return curve;
+      }
+
+      function placeSakuraPuff(tree, pos, sx, sy, sz, rx, ry, rz, mat, rng, preferType = null, withEdges = true) {
+        let idx;
+        if (preferType === 'dodeca') {
+          idx = Math.floor(rng() * 3) * 2; // 0, 2, 4
+        } else if (preferType === 'ico') {
+          idx = Math.floor(rng() * 3) * 2 + 1; // 1, 3, 5
+        } else {
+          idx = Math.floor(rng() * sakuraCloudGeos.length);
+        }
+        const mesh = new THREE.Mesh(sakuraCloudGeos[idx], mat);
+        if (withEdges) {
+          mesh.add(new THREE.LineSegments(sakuraCloudEdgeGeos[idx], sakuraEdgeMat));
+        }
+        mesh.position.copy(pos);
+        mesh.scale.set(sx, sy, sz);
+        mesh.rotation.set(rx, ry, rz);
+        tree.add(mesh);
         return mesh;
       }
+
+      // Lush billowing low-poly sakura cloud cluster (tightly fused organic puffs mixing
+      // sculpted icosahedrons & dodecahedrons for abundant anime canopy volume)
+      function addBillowingCloud(tree, center, radius, rng, opts = {}) {
+        const {
+          primaryMat = sakuraMat,
+          lightMat = sakuraPaleMat,
+          accentMat = sakuraDeepMat,
+          puffY = 0.78,
+          lobes = 5,
+          spread = 0.64,
+          crownCap = true
+        } = opts;
+
+        // Lush central sculpted mass
+        placeSakuraPuff(
+          tree,
+          center,
+          radius * (1.20 + rng() * 0.16),
+          radius * (puffY + rng() * 0.10),
+          radius * (1.14 + rng() * 0.16),
+          (rng() - 0.5) * 0.40,
+          rng() * Math.PI * 2,
+          (rng() - 0.5) * 0.40,
+          primaryMat,
+          rng,
+          rng() < 0.55 ? 'ico' : 'dodeca'
+        );
+
+        // Tightly overlapping billowing lobes fusing into one abundant cloud
+        const baseAngle = rng() * Math.PI * 2;
+        for (let i = 0; i < lobes; i++) {
+          const a = baseAngle + (i / lobes) * Math.PI * 2 + (rng() - 0.5) * 0.48;
+          const dist = radius * (spread * (0.68 + rng() * 0.44));
+          const sr = radius * (0.64 + rng() * 0.24);
+          const yOff = radius * (-0.14 + (i % 3) * 0.17 + (rng() - 0.5) * 0.12);
+          const pos = new THREE.Vector3(
+            center.x + Math.cos(a) * dist,
+            center.y + yOff,
+            center.z + Math.sin(a) * dist
+          );
+          const mat = i % 3 === 0 ? lightMat : i === lobes - 1 ? accentMat : primaryMat;
+          placeSakuraPuff(
+            tree,
+            pos,
+            sr * (1.14 + rng() * 0.18),
+            sr * (puffY + 0.04 + rng() * 0.14),
+            sr * (1.08 + rng() * 0.18),
+            (rng() - 0.5) * 0.6,
+            rng() * Math.PI * 2,
+            (rng() - 0.5) * 0.6,
+            mat,
+            rng,
+            i % 2 === 0 ? 'dodeca' : 'ico'
+          );
+        }
+
+        // Bright sunlit upper billow cap for rich silhouette & painterly layering
+        if (crownCap) {
+          placeSakuraPuff(
+            tree,
+            new THREE.Vector3(
+              center.x + (rng() - 0.5) * radius * 0.42,
+              center.y + radius * (0.36 + rng() * 0.12),
+              center.z + (rng() - 0.5) * radius * 0.42
+            ),
+            radius * 0.78,
+            radius * (puffY * 0.80),
+            radius * 0.74,
+            (rng() - 0.5) * 0.4,
+            rng() * Math.PI * 2,
+            (rng() - 0.5) * 0.4,
+            lightMat,
+            rng,
+            'dodeca'
+          );
+        }
+      }
+
+      // Full, buoyant double-blossom pom-pom bouquet (Yaezakura)
+      function addYaeBouquet(tree, center, radius, rng) {
+        addBillowingCloud(tree, center, radius * 1.06, rng, {
+          primaryMat: sakuraDeepMat,
+          lightMat: sakuraMat,
+          accentMat: sakuraDeepMat,
+          puffY: 0.90,
+          lobes: 5,
+          spread: 0.58,
+          crownCap: true
+        });
+        // Luminous sunlit top highlight puff
+        placeSakuraPuff(
+          tree,
+          new THREE.Vector3(
+            center.x + (rng() - 0.5) * radius * 0.32,
+            center.y + radius * 0.54,
+            center.z + (rng() - 0.5) * radius * 0.32
+          ),
+          radius * 0.66,
+          radius * 0.58,
+          radius * 0.64,
+          (rng() - 0.5) * 0.45,
+          rng() * Math.PI,
+          (rng() - 0.5) * 0.45,
+          sakuraPaleMat,
+          rng,
+          'dodeca'
+        );
+      }
+
+      // Lush cascading weeping sakura drape (Shidarezakura): graceful arching wooden bough
+      // wrapped in continuous, tightly overlapping billowing blossom clouds tapering gently
+      // outward and downward — romantic & abundant, never dangling vertical stalactites!
+      function addWeepingCascade(tree, origin, dirXZ, horizLen, dropH, rng, barkMat) {
+        const dx = dirXZ.x;
+        const dz = dirXZ.z;
+        const p0 = origin.clone();
+        const p1 = new THREE.Vector3(
+          origin.x + dx * horizLen * 0.38,
+          origin.y + 0.28 + rng() * 0.14,
+          origin.z + dz * horizLen * 0.38
+        );
+        const p2 = new THREE.Vector3(
+          origin.x + dx * horizLen * 0.80,
+          origin.y - dropH * 0.36,
+          origin.z + dz * horizLen * 0.80
+        );
+        const p3 = new THREE.Vector3(
+          origin.x + dx * horizLen * 1.12,
+          origin.y - dropH,
+          origin.z + dz * horizLen * 1.12
+        );
+
+        const twigCurve = addSplineLimb(tree, [p0, p1, p2, p3], 0.068, 0.022, {
+          steps: 6,
+          radialSegments: 5,
+          barkMat,
+          embedDist: 0.14,
+          twist: 0.25
+        });
+
+        const yaw = Math.atan2(dx, dz);
+        const perpX = -dz;
+        const perpZ = dx;
+        const cascadeSteps = [
+          { t: 0.18, r: 0.72, mat: sakuraMat,      type: 'ico' },
+          { t: 0.44, r: 0.58, mat: sakuraPaleMat,  type: 'dodeca' },
+          { t: 0.70, r: 0.45, mat: sakuraMat,      type: 'ico' },
+          { t: 0.94, r: 0.32, mat: sakuraPaleMat,  type: 'dodeca' }
+        ];
+        cascadeSteps.forEach((st, idx) => {
+          const pt = twigCurve.getPoint(st.t);
+          const tan = twigCurve.getTangent(st.t);
+          const pitch = Math.atan2(-tan.y, Math.hypot(tan.x, tan.z));
+          const rr = st.r * (0.94 + rng() * 0.18);
+          placeSakuraPuff(
+            tree,
+            new THREE.Vector3(
+              pt.x + (rng() - 0.5) * 0.10,
+              pt.y + 0.08,
+              pt.z + (rng() - 0.5) * 0.10
+            ),
+            rr * 1.16,
+            rr * 0.86,
+            rr * 1.18,
+            pitch * 0.55 + (rng() - 0.5) * 0.28,
+            yaw + (rng() - 0.5) * 0.45,
+            (rng() - 0.5) * 0.30,
+            idx === 0 && rng() < 0.35 ? sakuraDeepMat : st.mat,
+            rng,
+            st.type
+          );
+
+          // Companion side puff on upper/mid cascade so it flows like a lush veil, not a thin bead chain
+          if (idx < 2) {
+            const sideSign = idx % 2 === 0 ? 1 : -1;
+            const sideR = rr * 0.72;
+            placeSakuraPuff(
+              tree,
+              new THREE.Vector3(
+                pt.x + perpX * sideSign * rr * 0.62,
+                pt.y + 0.12 + (rng() - 0.5) * 0.12,
+                pt.z + perpZ * sideSign * rr * 0.62
+              ),
+              sideR * 1.12,
+              sideR * 0.84,
+              sideR * 1.10,
+              (rng() - 0.5) * 0.45,
+              rng() * Math.PI * 2,
+              (rng() - 0.5) * 0.45,
+              idx === 0 ? sakuraPaleMat : sakuraMat,
+              rng,
+              idx === 0 ? 'dodeca' : 'ico'
+            );
+          }
+        });
+      }
+
+      // --- 6 UNIQUE LUSH SAKURA TREE ARCHETYPE BUILDERS ---
+
+      // 1. Somei-Yoshino Grand Arching Street Cherry (lush billowing sakura namiki tunnel arch)
+      function buildSomeiArch(tree, pk, rng) {
+        const inX = -pk.side;
+        const reach = pk.reach || 5.4;
+        const lift = pk.liftY || 0.0;
+        const zBias = pk.zBias || 0.0;
+        const bark = matBarkAged;
+
+        // Smooth graceful sweeping trunk rising behind the wall, arching generously over the street
+        const trunkPts = [
+          new THREE.Vector3(0, -0.06, 0),
+          new THREE.Vector3(inX * 0.18, 1.35 + lift * 0.2, zBias * 0.35),
+          new THREE.Vector3(inX * 0.64, 3.05 + lift * 0.5, zBias * 0.75 + (rng() - 0.5) * 0.22),
+          new THREE.Vector3(inX * 1.72, 4.72 + lift * 0.8, zBias + (rng() - 0.5) * 0.20),
+          new THREE.Vector3(inX * (reach * 0.64), 5.95 + lift, zBias * 0.7 + 0.18),
+          new THREE.Vector3(inX * reach, 6.42 + lift, zBias * 0.5 + 0.32)
+        ];
+        const trunkCurve = addSplineLimb(tree, trunkPts, 0.37, 0.072, {
+          steps: 10,
+          radialSegments: 7,
+          rootFlare: true,
+          twist: 0.45,
+          barkMat: bark
+        });
+
+        const forkLow = trunkCurve.getPoint(0.56);
+        const forkHigh = trunkCurve.getPoint(0.76);
+        const crownTip = trunkCurve.getPoint(1.0);
+
+        // Forward sweeping primary bough (+Z)
+        const fwdMid = new THREE.Vector3(inX * (reach * 0.58), 5.48 + lift, zBias + 1.55);
+        const fwdTip = new THREE.Vector3(inX * (reach * 0.96), 6.08 + lift, zBias + 2.55);
+        addSplineLimb(tree, [forkLow, fwdMid, fwdTip], 0.17, 0.048, {
+          steps: 6,
+          radialSegments: 6,
+          barkMat: bark,
+          embedDist: 0.20
+        });
+        const fwdSub = new THREE.Vector3(inX * (reach * 0.74), 6.88 + lift, zBias + 1.25);
+        addSplineLimb(tree, [fwdMid, fwdMid.clone().lerp(fwdSub, 0.52).add(new THREE.Vector3(0, 0.15, 0)), fwdSub], 0.095, 0.036, {
+          steps: 4,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.14
+        });
+
+        // Rearward sweeping primary bough (-Z)
+        const backMid = new THREE.Vector3(inX * (reach * 0.54), 5.58 + lift, zBias - 1.50);
+        const backTip = new THREE.Vector3(inX * (reach * 0.92), 6.18 + lift, zBias - 2.45);
+        addSplineLimb(tree, [forkLow, backMid, backTip], 0.16, 0.046, {
+          steps: 6,
+          radialSegments: 6,
+          barkMat: bark,
+          embedDist: 0.20
+        });
+        const backSub = new THREE.Vector3(inX * (reach * 0.66), 7.05 + lift, zBias - 1.10);
+        addSplineLimb(tree, [backMid, backMid.clone().lerp(backSub, 0.5).add(new THREE.Vector3(0, 0.16, 0)), backSub], 0.09, 0.034, {
+          steps: 4,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.14
+        });
+
+        // Courtyard counter-balancing limb
+        const courtTip = new THREE.Vector3(inX * 0.95, 6.20 + lift, zBias - 0.55);
+        addSplineLimb(tree, [forkLow, forkLow.clone().lerp(courtTip, 0.5).add(new THREE.Vector3(-inX * 0.25, 0.35, 0)), courtTip], 0.12, 0.042, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.16
+        });
+
+        // High sky crown bough arching toward street center
+        const highTip = new THREE.Vector3(inX * (reach * 1.04), 7.28 + lift, zBias - 0.10);
+        addSplineLimb(tree, [forkHigh, forkHigh.clone().lerp(highTip, 0.5).add(new THREE.Vector3(0, 0.25, 0.2)), highTip], 0.11, 0.038, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.15
+        });
+
+        const cloudOpts = {
+          primaryMat: sakuraMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraDeepMat,
+          puffY: 0.76,
+          lobes: 5,
+          spread: 0.66,
+          crownCap: true
+        };
+        addBillowingCloud(tree, crownTip.clone().add(new THREE.Vector3(inX * 0.20, 0.34, 0)), 1.15, rng, { ...cloudOpts, primaryMat: sakuraPaleMat });
+        addBillowingCloud(tree, fwdTip.clone().add(new THREE.Vector3(0, 0.30, 0.10)), 1.05, rng, cloudOpts);
+        addBillowingCloud(tree, fwdMid.clone().add(new THREE.Vector3(0, 0.42, -0.10)), 0.92, rng, { ...cloudOpts, lobes: 4 });
+        addBillowingCloud(tree, fwdSub.clone().add(new THREE.Vector3(0, 0.28, 0)), 0.98, rng, { ...cloudOpts, primaryMat: sakuraPaleMat });
+        addBillowingCloud(tree, backTip.clone().add(new THREE.Vector3(0, 0.30, -0.10)), 1.02, rng, cloudOpts);
+        addBillowingCloud(tree, backSub.clone().add(new THREE.Vector3(0, 0.28, 0)), 0.94, rng, cloudOpts);
+        addBillowingCloud(tree, highTip.clone().add(new THREE.Vector3(0, 0.32, 0)), 1.12, rng, { ...cloudOpts, primaryMat: sakuraPaleMat, lobes: 6 });
+        addBillowingCloud(tree, courtTip.clone().add(new THREE.Vector3(0, 0.28, 0)), 0.96, rng, cloudOpts);
+      }
+
+      // 2. Lush Calligraphic Windswept Cherry (dramatic S-curve trunk + abundant tiered billowy crowns)
+      function buildBonsaiSweep(tree, pk, rng) {
+        const inX = -pk.side;
+        const reach = pk.reach || 5.4;
+        const lift = pk.liftY || 0.0;
+        const zBias = pk.zBias || 0.0;
+        const bark = matBarkDark;
+
+        // Expressive gnarled S-curve trunk
+        const trunkPts = [
+          new THREE.Vector3(0, -0.06, 0),
+          new THREE.Vector3(-inX * 0.20, 1.30 + lift * 0.25, zBias - 0.16),
+          new THREE.Vector3(inX * 0.38, 2.85 + lift * 0.55, zBias + 0.15),
+          new THREE.Vector3(inX * 1.52, 4.45 + lift * 0.85, zBias - 0.08),
+          new THREE.Vector3(inX * (reach * 0.60), 5.65 + lift, zBias + 0.22),
+          new THREE.Vector3(inX * (reach * 1.02), 6.70 + lift, zBias + 0.48)
+        ];
+        const trunkCurve = addSplineLimb(tree, trunkPts, 0.40, 0.065, {
+          steps: 10,
+          radialSegments: 6,
+          rootFlare: true,
+          twist: 0.72,
+          barkMat: bark
+        });
+
+        const lowFork = trunkCurve.getPoint(0.50);
+        const midFork = trunkCurve.getPoint(0.70);
+        const topTip = trunkCurve.getPoint(1.0);
+
+        // Signature lower sweeping lateral bough hovering cozily over the garden wall
+        const lowMid = new THREE.Vector3(inX * (reach * 0.52), 4.78 + lift, zBias + 1.25);
+        const lowTip = new THREE.Vector3(inX * (reach * 0.80), 5.15 + lift, zBias + 2.05);
+        addSplineLimb(tree, [lowFork, lowMid, lowTip], 0.16, 0.046, {
+          steps: 6,
+          radialSegments: 6,
+          barkMat: bark,
+          embedDist: 0.20,
+          twist: 0.4
+        });
+
+        // Dramatic rear counter-sweep lifting into a broad upper canopy
+        const rearMid = new THREE.Vector3(inX * (reach * 0.42), 5.82 + lift, zBias - 1.35);
+        const rearTip = new THREE.Vector3(inX * (reach * 0.82), 6.65 + lift, zBias - 2.15);
+        addSplineLimb(tree, [midFork, rearMid, rearTip], 0.15, 0.044, {
+          steps: 6,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.18
+        });
+
+        // Upper apex crown sweeping toward the archway center
+        const apexTip = new THREE.Vector3(inX * (reach * 0.78), 7.55 + lift, zBias - 0.15);
+        addSplineLimb(tree, [midFork, midFork.clone().lerp(apexTip, 0.52).add(new THREE.Vector3(-inX * 0.18, 0.28, 0)), apexTip], 0.13, 0.038, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.16
+        });
+
+        const lushOpts = {
+          primaryMat: sakuraMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraDeepMat,
+          puffY: 0.74,
+          lobes: 5,
+          spread: 0.65,
+          crownCap: true
+        };
+        addBillowingCloud(tree, lowTip.clone().add(new THREE.Vector3(-inX * 0.10, 0.30, 0)), 0.98, rng, lushOpts);
+        addBillowingCloud(tree, lowMid.clone().add(new THREE.Vector3(0, 0.38, -0.15)), 0.86, rng, { ...lushOpts, lobes: 4 });
+        addBillowingCloud(tree, topTip.clone().add(new THREE.Vector3(inX * 0.12, 0.32, 0.08)), 1.14, rng, { ...lushOpts, primaryMat: sakuraPaleMat });
+        addBillowingCloud(tree, rearTip.clone().add(new THREE.Vector3(0, 0.30, -0.05)), 1.04, rng, lushOpts);
+        addBillowingCloud(tree, apexTip.clone().add(new THREE.Vector3(0, 0.32, 0)), 1.16, rng, { ...lushOpts, primaryMat: sakuraPaleMat, lobes: 6 });
+        addBillowingCloud(tree, rearMid.clone().add(new THREE.Vector3(-inX * 0.25, 0.38, -0.15)), 0.92, rng, { ...lushOpts, lobes: 4 });
+      }
+
+      // 3. Kyoto Shidarezakura (Lush Courtyard Weeping Cherry — abundant domed crown + billowing blossom drapes)
+      function buildShidareVeil(tree, pk, rng) {
+        const inX = -pk.side;
+        const s = pk.scale || 1.0;
+        const zBias = pk.zBias || 0.0;
+        const bark = matBark;
+
+        // Stout gnarled lower trunk climbing to a broad umbrella crown above the stone wall
+        const trunkPts = [
+          new THREE.Vector3(0, -0.06, 0),
+          new THREE.Vector3(inX * 0.18 * s, 1.35 * s, zBias * 0.4),
+          new THREE.Vector3(inX * 0.62 * s, 2.95 * s, zBias * 0.8),
+          new THREE.Vector3(inX * 1.28 * s, 4.45 * s, zBias),
+          new THREE.Vector3(inX * 1.95 * s, 5.40 * s, zBias + 0.10)
+        ];
+        const trunkCurve = addSplineLimb(tree, trunkPts, 0.39 * s, 0.12 * s, {
+          steps: 8,
+          radialSegments: 7,
+          rootFlare: true,
+          twist: 0.55,
+          barkMat: bark
+        });
+
+        const hub = trunkCurve.getPoint(0.84);
+        const crownTop = trunkCurve.getPoint(1.0);
+
+        // 4 gracefully arched umbrella limbs radiating outward over the wall & sidewalk
+        const limbSpecs = [
+          { dx: inX * 2.65 * s, dy: 0.55 * s, dz: 1.55 * s, drop: 1.55 * s, r: 0.14 * s },
+          { dx: inX * 3.10 * s, dy: 0.82 * s, dz: 0.15 * s, drop: 1.48 * s, r: 0.15 * s },
+          { dx: inX * 2.55 * s, dy: 0.52 * s, dz: -1.55 * s, drop: 1.60 * s, r: 0.14 * s },
+          { dx: inX * 0.75 * s, dy: 1.15 * s, dz: -1.25 * s, drop: 1.25 * s, r: 0.12 * s }
+        ];
+
+        const crownOpts = {
+          primaryMat: sakuraMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraDeepMat,
+          puffY: 0.80,
+          lobes: 5,
+          spread: 0.62,
+          crownCap: true
+        };
+
+        // Abundant billowing upper umbrella crown
+        addBillowingCloud(tree, crownTop.clone().add(new THREE.Vector3(inX * 0.35, 0.58 * s, 0)), 1.24 * s, rng, {
+          ...crownOpts,
+          primaryMat: sakuraPaleMat,
+          lobes: 6
+        });
+
+        limbSpecs.forEach((ls, idx) => {
+          const mid = new THREE.Vector3(
+            hub.x + ls.dx * 0.54,
+            hub.y + ls.dy + 0.48 * s,
+            hub.z + ls.dz * 0.54
+          );
+          const end = new THREE.Vector3(
+            hub.x + ls.dx,
+            hub.y + ls.dy - 0.08 * s,
+            hub.z + ls.dz
+          );
+          const lCurve = addSplineLimb(tree, [hub, mid, end], ls.r, 0.046 * s, {
+            steps: 6,
+            radialSegments: 5,
+            barkMat: bark,
+            embedDist: 0.18
+          });
+
+          // Plush blossom shoulder hugging each arched bough
+          const shoulder = lCurve.getPoint(0.58);
+          addBillowingCloud(tree, shoulder.clone().add(new THREE.Vector3(0, 0.38 * s, 0)), 0.96 * s, rng, crownOpts);
+
+          // Lush overlapping billowing weeping cascades draping softly over the outer edge
+          const baseDir = new THREE.Vector3(ls.dx, 0, ls.dz).normalize();
+          const perp = new THREE.Vector3(-baseDir.z, 0, baseDir.x);
+
+          const dirA = baseDir.clone().addScaledVector(perp, 0.28).normalize();
+          addWeepingCascade(tree, end, dirA, 1.12 * s, ls.drop, rng, bark);
+
+          if (idx === 0 || idx === 1 || idx === 2) {
+            const dirB = baseDir.clone().addScaledVector(perp, -0.32).normalize();
+            const startB = lCurve.getPoint(0.80);
+            addWeepingCascade(tree, startB, dirB, 0.98 * s, ls.drop * 0.88, rng, bark);
+          }
+        });
+      }
+
+      // 4. Yaezakura Upright Double-Blossom Cherry (vase-shaped sturdy limbs + rich rose bouquets)
+      function buildYaezakuraCrown(tree, pk, rng) {
+        const inX = -pk.side;
+        const reach = pk.reach || 5.0;
+        const lift = pk.liftY || 0.0;
+        const bark = matBarkDark;
+
+        const trunkPts = [
+          new THREE.Vector3(0, -0.06, 0),
+          new THREE.Vector3(inX * 0.15, 1.50 + lift * 0.3, (rng() - 0.5) * 0.15),
+          new THREE.Vector3(inX * 0.52, 3.20 + lift * 0.6, (rng() - 0.5) * 0.18),
+          new THREE.Vector3(inX * 1.25, 4.75 + lift, 0.05)
+        ];
+        const trunkCurve = addSplineLimb(tree, trunkPts, 0.39, 0.19, {
+          steps: 7,
+          radialSegments: 7,
+          rootFlare: true,
+          twist: 0.30,
+          barkMat: bark
+        });
+
+        const crotch = trunkCurve.getPoint(0.92);
+
+        const limbs = [
+          { x: inX * (reach * 0.82), y: 6.85 + lift, z: 1.65, r: 1.04 },
+          { x: inX * (reach * 0.98), y: 7.45 + lift, z: -0.25, r: 1.12 },
+          { x: inX * (reach * 0.72), y: 7.15 + lift, z: -1.75, r: 1.00 },
+          { x: inX * (reach * 0.38), y: 8.05 + lift, z: 0.45, r: 1.06 }
+        ];
+
+        limbs.forEach((lb, idx) => {
+          const mid = new THREE.Vector3(
+            crotch.x + (lb.x - crotch.x) * 0.52,
+            crotch.y + (lb.y - crotch.y) * 0.58 + 0.18,
+            crotch.z + (lb.z - crotch.z) * 0.52
+          );
+          const tip = new THREE.Vector3(lb.x, lb.y, lb.z);
+          addSplineLimb(tree, [crotch, mid, tip], 0.16 - idx * 0.01, 0.052, {
+            steps: 5,
+            radialSegments: 6,
+            barkMat: bark,
+            embedDist: 0.20
+          });
+          addYaeBouquet(tree, tip.clone().add(new THREE.Vector3(0, 0.30, 0)), lb.r, rng);
+
+          if (idx < 3) {
+            const subTip = new THREE.Vector3(
+              mid.x + inX * (1.05 + rng() * 0.55),
+              mid.y + 0.72 + rng() * 0.35,
+              mid.z + (idx === 0 ? 0.85 : idx === 2 ? -0.85 : 0.45)
+            );
+            addSplineLimb(tree, [mid, mid.clone().lerp(subTip, 0.55), subTip], 0.09, 0.036, {
+              steps: 4,
+              radialSegments: 5,
+              barkMat: bark,
+              embedDist: 0.14
+            });
+            addYaeBouquet(tree, subTip.clone().add(new THREE.Vector3(0, 0.24, 0)), lb.r * 0.82, rng);
+          }
+        });
+      }
+
+      // 5. Sokan Twin-Stem Courtyard Cherry (two diverging trunks + dual billowing crowns)
+      function buildTwinTrunk(tree, pk, rng) {
+        const inX = -pk.side;
+        const reach = pk.reach || 5.4;
+        const zBias = pk.zBias || 0.0;
+        const bark = matBark;
+
+        const baseFork = new THREE.Vector3(inX * 0.15, 1.35, zBias * 0.3);
+        addSplineLimb(tree, [new THREE.Vector3(0, -0.06, 0), new THREE.Vector3(inX * 0.06, 0.68, zBias * 0.15), baseFork], 0.43, 0.29, {
+          steps: 4,
+          radialSegments: 7,
+          rootFlare: true,
+          barkMat: bark
+        });
+
+        // Tall primary trunk arching high across the mid-street
+        const tallPts = [
+          baseFork,
+          new THREE.Vector3(inX * 0.54, 3.15, zBias - 0.38),
+          new THREE.Vector3(inX * 1.52, 5.10, zBias - 0.55),
+          new THREE.Vector3(inX * (reach * 0.64), 6.50, zBias - 0.32),
+          new THREE.Vector3(inX * (reach * 0.98), 7.08, zBias - 0.12)
+        ];
+        const tallCurve = addSplineLimb(tree, tallPts, 0.25, 0.058, {
+          steps: 9,
+          radialSegments: 6,
+          twist: 0.5,
+          barkMat: bark,
+          embedDist: 0.22
+        });
+
+        const tallMid = tallCurve.getPoint(0.62);
+        const tallTip = tallCurve.getPoint(1.0);
+        const tallBack = new THREE.Vector3(inX * (reach * 0.78), 6.80, zBias - 2.15);
+        addSplineLimb(tree, [tallMid, tallMid.clone().lerp(tallBack, 0.5).add(new THREE.Vector3(0, 0.22, 0)), tallBack], 0.12, 0.042, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.16
+        });
+        const tallHigh = new THREE.Vector3(inX * (reach * 0.60), 7.75, zBias - 0.72);
+        addSplineLimb(tree, [tallMid, tallMid.clone().lerp(tallHigh, 0.52).add(new THREE.Vector3(-inX * 0.18, 0.2, 0)), tallHigh], 0.10, 0.038, {
+          steps: 4,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.14
+        });
+
+        // Shorter companion trunk leaning forward (+Z) and framing the mid-height foreground
+        const shortPts = [
+          baseFork,
+          new THREE.Vector3(inX * 0.45, 2.55, zBias + 0.65),
+          new THREE.Vector3(inX * 1.38, 3.98, zBias + 1.35),
+          new THREE.Vector3(inX * (reach * 0.60), 4.88, zBias + 1.85)
+        ];
+        const shortCurve = addSplineLimb(tree, shortPts, 0.19, 0.048, {
+          steps: 7,
+          radialSegments: 6,
+          twist: -0.4,
+          barkMat: bark,
+          embedDist: 0.22
+        });
+        const shortTip = shortCurve.getPoint(1.0);
+        const shortFork = new THREE.Vector3(inX * (reach * 0.45), 5.52, zBias + 0.92);
+        addSplineLimb(tree, [shortCurve.getPoint(0.66), shortCurve.getPoint(0.66).lerp(shortFork, 0.55), shortFork], 0.09, 0.036, {
+          steps: 4,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.14
+        });
+
+        const upperOpts = {
+          primaryMat: sakuraPaleMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraMat,
+          puffY: 0.78,
+          lobes: 5,
+          spread: 0.65,
+          crownCap: true
+        };
+        const lowerOpts = {
+          primaryMat: sakuraMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraDeepMat,
+          puffY: 0.76,
+          lobes: 5,
+          spread: 0.64,
+          crownCap: true
+        };
+
+        addBillowingCloud(tree, tallTip.clone().add(new THREE.Vector3(0, 0.30, 0)), 1.12, rng, upperOpts);
+        addBillowingCloud(tree, tallMid.clone().add(new THREE.Vector3(0, 0.42, 0.15)), 0.92, rng, { ...upperOpts, lobes: 4 });
+        addBillowingCloud(tree, tallBack.clone().add(new THREE.Vector3(0, 0.28, 0)), 1.00, rng, upperOpts);
+        addBillowingCloud(tree, tallHigh.clone().add(new THREE.Vector3(0, 0.28, 0)), 1.08, rng, { ...upperOpts, lobes: 6 });
+        addBillowingCloud(tree, shortTip.clone().add(new THREE.Vector3(0, 0.28, 0.08)), 0.96, rng, lowerOpts);
+        addBillowingCloud(tree, shortFork.clone().add(new THREE.Vector3(0, 0.26, 0)), 0.88, rng, lowerOpts);
+      }
+
+      // 6. Yamazakura Tall Wild Mountain Cherry (high-clearance billowing tiers — ideal by crossings & roofs)
+      function buildYamazakuraSpire(tree, pk, rng) {
+        const inX = -pk.side;
+        const reach = pk.reach || 5.4;
+        const zBias = pk.zBias || 0.0;
+        const bark = matBarkAged;
+
+        const trunkPts = [
+          new THREE.Vector3(0, -0.06, 0),
+          new THREE.Vector3(inX * 0.08, 1.95, zBias * 0.25),
+          new THREE.Vector3(inX * 0.30, 4.10, zBias * 0.55),
+          new THREE.Vector3(inX * 0.90, 6.05, zBias * 0.85),
+          new THREE.Vector3(inX * 1.88, 7.60, zBias),
+          new THREE.Vector3(inX * 2.75, 8.55, zBias + 0.15)
+        ];
+        const trunkCurve = addSplineLimb(tree, trunkPts, 0.35, 0.062, {
+          steps: 10,
+          radialSegments: 6,
+          rootFlare: true,
+          twist: 0.35,
+          barkMat: bark
+        });
+
+        const tier1 = trunkCurve.getPoint(0.62);
+        const tier2 = trunkCurve.getPoint(0.80);
+        const spireTop = trunkCurve.getPoint(1.0);
+
+        const t1a = new THREE.Vector3(inX * (reach * 0.92), 6.42, zBias + 1.45);
+        const t1b = new THREE.Vector3(inX * (reach * 0.82), 6.58, zBias - 1.55);
+        addSplineLimb(tree, [tier1, tier1.clone().lerp(t1a, 0.5).add(new THREE.Vector3(0, 0.18, 0.2)), t1a], 0.14, 0.044, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.18
+        });
+        addSplineLimb(tree, [tier1, tier1.clone().lerp(t1b, 0.5).add(new THREE.Vector3(0, 0.20, -0.2)), t1b], 0.13, 0.042, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.18
+        });
+
+        const t2a = new THREE.Vector3(inX * (reach * 0.78), 7.75, zBias + 0.95);
+        const t2b = new THREE.Vector3(inX * (reach * 0.56), 7.98, zBias - 1.25);
+        addSplineLimb(tree, [tier2, tier2.clone().lerp(t2a, 0.52).add(new THREE.Vector3(0, 0.16, 0)), t2a], 0.11, 0.038, {
+          steps: 5,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.15
+        });
+        addSplineLimb(tree, [tier2, tier2.clone().lerp(t2b, 0.52).add(new THREE.Vector3(0, 0.16, 0)), t2b], 0.10, 0.036, {
+          steps: 4,
+          radialSegments: 5,
+          barkMat: bark,
+          embedDist: 0.15
+        });
+
+        const spireOpts = {
+          primaryMat: sakuraPaleMat,
+          lightMat: sakuraPaleMat,
+          accentMat: sakuraMat,
+          puffY: 0.74,
+          lobes: 5,
+          spread: 0.66,
+          crownCap: true
+        };
+
+        addBillowingCloud(tree, t1a.clone().add(new THREE.Vector3(0, 0.30, 0)), 1.06, rng, spireOpts);
+        addBillowingCloud(tree, t1b.clone().add(new THREE.Vector3(0, 0.30, 0)), 1.02, rng, spireOpts);
+        addBillowingCloud(tree, t2a.clone().add(new THREE.Vector3(0, 0.28, 0)), 0.98, rng, spireOpts);
+        addBillowingCloud(tree, t2b.clone().add(new THREE.Vector3(0, 0.28, 0)), 0.92, rng, spireOpts);
+        addBillowingCloud(tree, spireTop.clone().add(new THREE.Vector3(0, 0.30, 0)), 1.08, rng, { ...spireOpts, lobes: 6 });
+      }
+
+      const TREE_BUILDERS = {
+        someiArch: buildSomeiArch,
+        bonsaiSweep: buildBonsaiSweep,
+        shidareVeil: buildShidareVeil,
+        yaezakuraCrown: buildYaezakuraCrown,
+        twinTrunk: buildTwinTrunk,
+        yamazakuraSpire: buildYamazakuraSpire
+      };
 
       const _tmpBox3 = new THREE.Box3();
       const _tmpSphere = new THREE.Sphere();
@@ -3817,29 +4630,31 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         new THREE.MeshBasicMaterial({ color: THEMES.day.fallenPetalHexes[2], side: THREE.DoubleSide })
       ];
 
-      // Cozy Kyoto Stone Retaining Walls + Arching & Weeping Sakura Tree Pockets!
+      // Cozy Kyoto Stone Retaining Walls + Curated Unique Sakura Tree Lineup
       const sakuraPockets = [
-        { side: -1, z: 36.8, span: 6.2, wall: true,  reach: 5.4, weeping: true },
-        { side: 1,  z: 36.8, span: 6.2, wall: true,  reach: 5.6, weeping: true },
-        { side: 1,  z: 20.6, span: 5.8, wall: true,  reach: 5.2, weeping: false },
-        { side: -1, z: 11.8, span: 6.2, wall: true,  reach: 5.5, weeping: true },
-        { side: 1,  z: -6.4, span: 6.0, wall: true,  reach: 5.4, weeping: true },
-        // Framing the Fumikiri Railway Crossing (Photo 2!)
-        { side: -1, z: -20.6, span: 0.0, wall: false, reach: 5.2, weeping: true, baseX: -6.4 },
-        { side: 1,  z: -28.4, span: 0.0, wall: false, reach: 5.5, weeping: true, baseX: 6.4 },
-        // Framing the Destination Plaza (Photo 1 weeping sakura climax!)
-        { side: 1,  z: -43.4, span: 7.4, wall: true,  reach: 5.8, weeping: true },
-        { side: -1, z: -48.5, span: 0.0, wall: false, reach: 4.8, weeping: false, baseX: -7.2 },
-        // Extra background trees arching above low 1-storey eaves for continuous Photo 3 sakura tunnel!
-        { side: -1, z: 45.2, span: 0.0, wall: false, reach: 5.8, weeping: false, baseX: -8.2 },
-        { side: 1,  z: 53.5, span: 0.0, wall: false, reach: 5.8, weeping: true,  baseX: 8.2 },
-        { side: -1, z: -5.5, span: 0.0, wall: false, reach: 5.8, weeping: false, baseX: -8.2 }
+        // Hero Framing Pair (Asymmetric Somei-Yoshino Arch + Lush Calligraphic Sweep)
+        { side: -1, z: 36.8, span: 6.2, wall: true,  archetype: 'someiArch',       reach: 5.45, zBias: 0.75, baseX: -6.45 },
+        { side: 1,  z: 36.8, span: 6.2, wall: true,  archetype: 'bonsaiSweep',     reach: 5.55, zBias: -0.35, baseX: 6.45 },
+        // Mid-Street Varieties (Lush Kyoto Weeping Cherry + Twin-Stem Courtyard Cherry)
+        { side: 1,  z: 20.6, span: 5.8, wall: true,  archetype: 'shidareVeil',     scale: 1.04, zBias: -0.55, baseX: 6.35 },
+        { side: -1, z: 11.8, span: 6.2, wall: true,  archetype: 'twinTrunk',       reach: 5.45, zBias: 0.15, baseX: -6.40 },
+        { side: 1,  z: -6.4, span: 6.0, wall: true,  archetype: 'someiArch',       reach: 5.45, liftY: 0.25, zBias: 0.25, baseX: 6.45 },
+        // Fumikiri Railway Crossing Framers (High-clearance above gates & poles)
+        { side: -1, z: -20.6, span: 0.0, wall: false, archetype: 'yamazakuraSpire', reach: 5.30, zBias: 0.55, baseX: -6.65 },
+        { side: 1,  z: -28.4, span: 0.0, wall: false, archetype: 'bonsaiSweep',     reach: 5.35, liftY: 1.05, zBias: -0.35, baseX: 6.65 },
+        // Destination Plaza Climax (Grand Weeping Sakura + Rich Yaezakura Crown)
+        { side: 1,  z: -43.4, span: 7.4, wall: true,  archetype: 'shidareVeil',     scale: 1.14, zBias: 0.25, baseX: 6.35 },
+        { side: -1, z: -48.5, span: 0.0, wall: false, archetype: 'yaezakuraCrown',  reach: 4.90, baseX: -7.25 },
+        // Background Eave-Framing Trees rising cleanly behind 1-storey machiyas
+        { side: -1, z: 45.2, span: 0.0, wall: false, archetype: 'yaezakuraCrown',  reach: 5.35, liftY: 0.10, baseX: -8.25 },
+        { side: 1,  z: 53.5, span: 0.0, wall: false, archetype: 'yamazakuraSpire', reach: 5.45, baseX: 8.20 },
+        { side: -1, z: -5.5, span: 0.0, wall: false, archetype: 'yaezakuraCrown',  reach: 5.40, liftY: 0.15, baseX: -8.25 }
       ];
 
       sakuraPockets.forEach((pk, seedIdx) => {
         const side = pk.side;
         if (pk.wall && pk.span > 0) {
-          // Kyoto stone retaining wall topped with tiled plaster mud wall (Photo 1 right foreground!)
+          // Kyoto stone retaining wall topped with tiled plaster mud wall
           const wg = new THREE.Group();
           wg.position.set(side * 5.02, 0, pk.z);
 
@@ -3865,92 +4680,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
 
         const tree = new THREE.Group();
-        const tx = pk.baseX !== undefined ? pk.baseX : side * 6.55;
+        const tx = pk.baseX !== undefined ? pk.baseX : side * 6.45;
         tree.position.set(tx, 0, pk.z);
 
-        function embedOrigin(parentPt, targetPt, dist = 0.20) {
-          const dir = new THREE.Vector3().subVectors(targetPt, parentPt).normalize();
-          return parentPt.clone().addScaledVector(dir, -dist);
-        }
-
-        const reach = pk.reach;
-        // Graceful slender gnarled trunk climbing above eaves then arching softly across the street (Photos 1 & 3!)
-        const t0 = new THREE.Vector3(0, -0.05, 0);
-        const t1 = new THREE.Vector3(-side * 0.14, 1.35, 0.06);
-        const t2 = new THREE.Vector3(-side * 0.48, 2.95, 0.14);
-        const t3 = new THREE.Vector3(-side * 1.25, 4.55, -0.06);
-        const t4 = new THREE.Vector3(-side * (reach * 0.64), 5.85, 0.12);
-        const t5 = new THREE.Vector3(-side * reach, 6.45, 0.24);
-
-        const rBase = 0.33 + (seedIdx % 3) * 0.03;
-        tree.add(createContinuousLimbMesh([t0, t1, t2, t3, t4, t5], rBase, 0.065, 7, true));
-
-        const boughTips = [t5];
-
-        // Forward arching bough
-        const a1 = new THREE.Vector3(-side * (reach * 0.56), 5.30, 1.45);
-        const a2 = new THREE.Vector3(-side * (reach * 0.94), 5.92, 2.35);
-        tree.add(createContinuousLimbMesh([embedOrigin(t3, a1, 0.18), t3.clone().lerp(a1, 0.52), a1, a2], 0.16, 0.052, 6));
-        const aFork = new THREE.Vector3(-side * (reach * 0.78), 6.65, 1.05);
-        tree.add(createContinuousLimbMesh([embedOrigin(a1, aFork, 0.14), a1.clone().lerp(aFork, 0.55), aFork], 0.095, 0.042, 5));
-        boughTips.push(a2, aFork);
-
-        // Rearward arching bough
-        const b1 = new THREE.Vector3(-side * (reach * 0.52), 5.40, -1.45);
-        const b2 = new THREE.Vector3(-side * (reach * 0.90), 6.02, -2.35);
-        tree.add(createContinuousLimbMesh([embedOrigin(t3, b1, 0.18), t3.clone().lerp(b1, 0.52), b1, b2], 0.15, 0.050, 6));
-        const bFork = new THREE.Vector3(-side * (reach * 0.66), 6.82, -1.15);
-        tree.add(createContinuousLimbMesh([embedOrigin(b1, bFork, 0.14), b1.clone().lerp(bFork, 0.52), bFork], 0.09, 0.040, 5));
-        boughTips.push(b2, bFork);
-
-        // High crown bough arching toward street centerline
-        const c1 = new THREE.Vector3(-side * (reach * 0.70), 6.72, 0.62);
-        const c2 = new THREE.Vector3(-side * (reach * 1.04), 7.22, -0.22);
-        tree.add(createContinuousLimbMesh([embedOrigin(t4, c1, 0.15), t4.clone().lerp(c1, 0.5), c1, c2], 0.12, 0.044, 6));
-        boughTips.push(c2);
-
-        // Airy, layered delicate low-poly sakura blossom clouds
-        const clusterCount = 22;
-        for (let i = 0; i < clusterCount; i++) {
-          const tip = boughTips[i % boughTips.length];
-          const r = 0.64 + ((i + seedIdx) % 4) * 0.18;
-          const scaleY = 0.58 + ((i * 7 + seedIdx) % 5) * 0.05;
-          const angle = (i / clusterCount) * Math.PI * 2 + seedIdx * 0.7;
-          const spread = i < boughTips.length ? 0.24 : 0.82;
-
-          const localPos = new THREE.Vector3(
-            tip.x + Math.cos(angle) * spread,
-            Math.max(4.95, tip.y + 0.22 + ((i % 3) - 1) * 0.26),
-            tip.z + Math.sin(angle) * spread
-          );
-
-          const geoIdx = (seedIdx + i) % lowPolyCanopyGeos.length;
-          const mesh = new THREE.Mesh(lowPolyCanopyGeos[geoIdx], sakuraMat);
-          mesh.add(new THREE.LineSegments(lowPolyCanopyEdgeGeos[geoIdx], sakuraEdgeMat));
-
-          mesh.scale.set(r * 1.22, r * scaleY, r * 1.14);
-          mesh.position.copy(localPos);
-          mesh.rotation.set(((i * 1.3) % 0.6) - 0.3, angle, ((i * 0.9) % 0.5) - 0.25);
-          tree.add(mesh);
-        }
-
-        // Photo 1 delicate weeping sakura curtains draping softly along the outer edges!
-        if (pk.weeping) {
-          for (let w = 0; w < 5; w++) {
-            const tip = boughTips[w % boughTips.length];
-            const wx = tip.x + side * 0.62;
-            const wz = tip.z + ((w % 3) - 1) * 0.72;
-            for (let d = 0; d < 3; d++) {
-              const dropY = Math.max(3.90, tip.y - 0.48 - d * 0.52);
-              const wr = 0.36 - d * 0.065;
-              const geo = lowPolyCanopyGeos[(seedIdx + w + d) % lowPolyCanopyGeos.length];
-              const drop = new THREE.Mesh(geo, sakuraMat);
-              drop.scale.set(wr * 0.82, wr * 1.32, wr * 0.82);
-              drop.position.set(wx, dropY, wz);
-              tree.add(drop);
-            }
-          }
-        }
+        const rng = makeTreeRng(seedIdx * 97 + 13);
+        const builder = TREE_BUILDERS[pk.archetype] || buildSomeiArch;
+        builder(tree, pk, rng);
 
         world.add(tree);
       });
@@ -5106,7 +5841,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         sakuraMat.uniforms.uHighlightColor.value.copy(t.sakuraHighlight);
         sakuraMat.uniforms.uMidColor.value.copy(t.sakuraMid);
         sakuraMat.uniforms.uShadowColor.value.copy(t.sakuraShadow);
+        sakuraPaleMat.uniforms.uHighlightColor.value.copy(t.sakuraPaleHighlight);
+        sakuraPaleMat.uniforms.uMidColor.value.copy(t.sakuraPaleMid);
+        sakuraPaleMat.uniforms.uShadowColor.value.copy(t.sakuraPaleShadow);
+        sakuraDeepMat.uniforms.uHighlightColor.value.copy(t.sakuraDeepHighlight);
+        sakuraDeepMat.uniforms.uMidColor.value.copy(t.sakuraDeepMid);
+        sakuraDeepMat.uniforms.uShadowColor.value.copy(t.sakuraDeepShadow);
         sakuraEdgeMat.color.setHex(t.sakuraEdgeHex);
+        sakuraEdgeMat.opacity = t.isNight ? 0.20 : 0.28;
         airPetalMat.color.setHex(t.airPetalHex);
         fallenPetalMats.forEach((m, idx) => m.color.setHex(t.fallenPetalHexes[idx]));
 
