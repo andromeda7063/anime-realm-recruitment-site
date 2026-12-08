@@ -268,7 +268,10 @@ body {
 }
 
 @keyframes floatPrompt { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
+@keyframes floatPromptY { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } }
 .scroll-prompt-anim { animation: floatPrompt 1.8s ease-in-out infinite; }
+.scroll-prompt-right-anim { animation: floatPromptY 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .scroll-prompt-anim { animation: none; transform: translateX(-50%); }
+  .scroll-prompt-right-anim { animation: none; transform: none; }
 }

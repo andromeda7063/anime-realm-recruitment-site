@@ -993,7 +993,7 @@ function InfinityCastleForm({
 
       {/* INITIAL SCROLL PROMPT AT CASTLE ENTRANCE */}
       <div
-        className={`${castleProgress < 0.018 ? 'scroll-prompt-anim' : '-translate-x-1/2'} fixed bottom-5 left-1/2 z-30 pointer-events-none transition-opacity duration-300`}
+        className={`${castleProgress < 0.018 ? 'scroll-prompt-right-anim' : ''} fixed bottom-5 right-5 z-30 pointer-events-none transition-opacity duration-300`}
         style={{ opacity: castleProgress < 0.018 ? 1 : 0 }}
       >
         <div className="bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#d94832] px-4 py-1.5 rounded-full flex items-center gap-2">

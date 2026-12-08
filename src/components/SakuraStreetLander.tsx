@@ -23,7 +23,7 @@ const InfinityCastleForm = dynamic(() => import('./InfinityCastleForm'), { ssr: 
 const InfinityCastleExploreHud = dynamic(() => import('./InfinityCastleExploreHud'), { ssr: false });
 
 const PHONE_NOTICE_SESSION_KEY = 'anime_realm_phone_notice_dismissed_v1';
-const LOGO_SRC: string | null = null;
+const LOGO_SRC = '/club-logo.webp';
 
 export default function SakuraStreetLander() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -43,8 +43,6 @@ export default function SakuraStreetLander() {
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [sceneMode, setSceneMode] = useState<SceneMode>('overworld');
   const [castleFormMounted, setCastleFormMounted] = useState(false);
-  const [logoLoaded, setLogoLoaded] = useState(false);
-  const [logoError, setLogoError] = useState(false);
 
   // Access Gate, Phone Recommendation & VIT Google Auth state
   const [gateResolved, setGateResolved] = useState(false);
@@ -671,25 +669,19 @@ export default function SakuraStreetLander() {
         onClick={scrollToTop}
         aria-label={isCastle ? 'Back to Castle Entrance' : 'Back to top'}
         title={isCastle ? 'Back to Castle Entrance' : 'Back to top'}
-        className={`fixed top-4 left-4 sm:top-5 sm:left-5 z-40 w-11 h-11 sm:w-12 sm:h-12 rounded-full manga-tag overflow-hidden flex items-center justify-center cursor-pointer hover:scale-105 active:translate-y-0.5 transition-opacity duration-700 ${
+        className={`fixed top-4 left-4 sm:top-5 sm:left-5 z-40 w-16 h-16 sm:w-20 sm:h-20 bg-transparent border-0 p-0 shadow-none flex items-center justify-center cursor-pointer hover:scale-105 active:translate-y-0.5 transition-opacity duration-700 ${
           sceneReady ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        {LOGO_SRC && !logoError && (
-          <img
-            src={LOGO_SRC}
-            alt="Logo"
-            onLoad={() => setLogoLoaded(true)}
-            onError={() => setLogoError(true)}
-            className={`w-full h-full object-cover transition-opacity duration-200 ${logoLoaded ? 'opacity-100' : 'opacity-0 absolute inset-0'}`}
-          />
-        )}
-        {(!LOGO_SRC || !logoLoaded) && (
-          <span
-            aria-hidden="true"
-            className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 border-dashed border-current opacity-35 pointer-events-none"
-          />
-        )}
+        <span
+          aria-hidden="true"
+          className="absolute w-[84%] h-[84%] rounded-full bg-white pointer-events-none"
+        />
+        <img
+          src={LOGO_SRC}
+          alt="Club Logo"
+          className="relative w-full h-full object-contain"
+        />
       </button>
 
       {/* OVERWORLD TOP-RIGHT HUD: Auth / Explore Controls + Day/Night Theme Toggle */}
@@ -777,7 +769,7 @@ export default function SakuraStreetLander() {
       {isOverworld && (
         <>
           <div
-            className={`${showScrollPrompt && sceneReady ? 'scroll-prompt-anim' : '-translate-x-1/2'} fixed bottom-6 left-1/2 z-30 pointer-events-none transition-opacity duration-700`}
+            className={`${showScrollPrompt && sceneReady ? 'scroll-prompt-right-anim' : ''} fixed bottom-5 right-5 z-30 pointer-events-none transition-opacity duration-700`}
             style={{ opacity: showScrollPrompt && sceneReady ? 1 : 0 }}
           >
             <div className="manga-tag px-4 py-1.5 rounded-full flex items-center gap-2">
@@ -870,6 +862,17 @@ export default function SakuraStreetLander() {
           onCloseModal={handleCloseGateModal}
         />
       )}
+
+      {/* SITE FOOTER */}
+      <footer
+        className={`fixed bottom-1.5 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-opacity duration-700 ${
+          sceneReady ? 'opacity-85' : 'opacity-0'
+        }`}
+      >
+        <p className="font-mono-tech text-[10px] sm:text-[11px] tracking-[0.04em] lowercase whitespace-nowrap px-2.5 py-0.5 rounded-full bg-[var(--paper)]/75 text-[var(--ink)] backdrop-blur-sm">
+          © anime realm 2026. made with &lt;3 by andromeda and aalu
+        </p>
+      </footer>
 
       <div id="scrollTrack" className={isCastle ? 'castle-track' : ''} aria-hidden="true" />
     </>

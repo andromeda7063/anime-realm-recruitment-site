@@ -5082,25 +5082,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeStyle = '#2c221d';
         ctx.strokeRect(9, 9, w - 18, h - 18);
 
-        ctx.font = `900 62px ${displayFont}`;
+        ctx.font = `900 96px ${displayFont}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 10;
-        ctx.strokeStyle = '#fbf1dc';
-        ctx.strokeText('explore castle', w / 2, 92);
-        ctx.fillStyle = '#2c221d';
-        ctx.fillText('explore castle', w / 2, 92);
-
-        const pillW = 544;
-        const pillH = 54;
-        const pillX = (w - pillW) / 2;
-        const pillY = 148;
-        ctx.fillStyle = '#2c221d';
-        ctx.fillRect(pillX, pillY, pillW, pillH);
-
-        ctx.font = `700 25px ${monoFont}`;
-        ctx.fillStyle = hovered ? '#fff9ee' : '#f4b459';
-        ctx.fillText('PREVIEW · LOGIN TO APPLY', w / 2, pillY + pillH / 2 + 2);
+        ctx.lineWidth = 15;
+        ctx.strokeStyle = '#2c221d';
+        ctx.strokeText('explore', w / 2, h / 2 + 4);
+        ctx.fillStyle = '#fff9ee';
+        ctx.fillText('explore', w / 2, h / 2 + 4);
       }
 
       const stations = [];
