@@ -3864,11 +3864,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   }
 
   function buildSectionGates() {
-    if (isDisposed()) return;
-    create3DSectionGate('B', new THREE.Vector3(31.5, -97.6, -162), -Math.PI / 2);
-    create3DSectionGate('C', new THREE.Vector3(104, -127.6, -132.5), Math.PI);
-    create3DSectionGate('D', new THREE.Vector3(76.5, -101.6, -66), Math.PI / 2);
-    create3DSectionGate('submit', new THREE.Vector3(-10.5, -93.2, -66), Math.PI / 2);
+    // 3D section gate markers removed
   }
 
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
