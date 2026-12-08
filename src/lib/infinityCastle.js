@@ -27,7 +27,10 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     perfTier,
     isDisposedRef,
     maxAnisotropy,
+    exploreMode: initialExploreMode,
   } = helpers;
+
+  let isExploreMode = Boolean(initialExploreMode);
 
   const effectiveAniso =
     typeof maxAnisotropy === 'number' && maxAnisotropy > 0
@@ -3864,7 +3867,11 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
   }
 
   function buildSectionGates() {
-    // 3D section gate markers removed
+    if (isDisposed()) return;
+    create3DSectionGate('B', new THREE.Vector3(31.5, -97.6, -162), -Math.PI / 2);
+    create3DSectionGate('C', new THREE.Vector3(104, -127.6, -132.5), Math.PI);
+    create3DSectionGate('D', new THREE.Vector3(76.5, -101.6, -66), Math.PI / 2);
+    create3DSectionGate('submit', new THREE.Vector3(-10.5, -93.2, -66), Math.PI / 2);
   }
 
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
@@ -4578,10 +4585,10 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       nakimeEyeUniform.value = nakimeEyeOpen;
     }
 
-    // 5. Update 3D Stacked Section Gates halftone dissolve (guarded by wing visibility!)
+    // 5. Update 3D Stacked Section Gates halftone dissolve (hidden in explore mode; guarded by wing visibility!)
     for (let i = 0; i < sectionGates.length; i++) {
       const gate = sectionGates[i];
-      if (!visibleWingSet.has(gate.sectionId)) {
+      if (isExploreMode || !visibleWingSet.has(gate.sectionId)) {
         gate.group.visible = false;
         continue;
       }
@@ -4667,6 +4674,15 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     sharedMaterials.length = 0;
   }
 
+  function setExploreMode(enabled) {
+    isExploreMode = Boolean(enabled);
+    if (isExploreMode) {
+      for (let i = 0; i < sectionGates.length; i++) {
+        sectionGates[i].group.visible = false;
+      }
+    }
+  }
+
   // Kick off progressive idle building for deferred wings ['B', 'C', 'D', 'submit']
   scheduleNextWingBuild();
 
@@ -4676,6 +4692,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     evaluateCastleState,
     evaluateDescentTransition,
     updateCastleEffects,
+    setExploreMode,
     onResize,
     prepareForDescent,
     dispose,

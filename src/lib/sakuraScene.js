@@ -5499,7 +5499,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
               monoFont,
               perfTier,
               isDisposedRef,
-              maxAnisotropy: maxAniso
+              maxAnisotropy: maxAniso,
+              exploreMode
             });
             if (isDisposedRef.current) {
               if (built && typeof built.dispose === 'function') built.dispose();
@@ -6518,6 +6519,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const next = Boolean(enabled);
         if (next === exploreMode) return;
         exploreMode = next;
+        if (castle && typeof castle.setExploreMode === 'function') {
+          castle.setExploreMode(exploreMode);
+        }
         if (applyBtnMatFront) {
           applyBtnMatFront.uniforms.uMap.value = getActiveBtnTex(isHoveringApply);
         }
