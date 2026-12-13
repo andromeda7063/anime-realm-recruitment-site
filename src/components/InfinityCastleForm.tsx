@@ -560,6 +560,23 @@ function InfinityCastleForm({
 
       const cloud = res.data;
       if (!cloud.found) {
+        // Authoritative backend has no row for this account (e.g. new Google Sheet / cleared test row):
+        // clear any stale local submittedAt so the user isn't falsely shown as already submitted.
+        if (latestDraftRef.current.submittedAt) {
+          setSubmittedAt(null);
+          latestDraftRef.current.submittedAt = null;
+          try {
+            window.localStorage.setItem(
+              storageKey,
+              JSON.stringify({
+                ...latestDraftRef.current,
+                submittedAt: null,
+              } satisfies PersistedLocalDraft)
+            );
+          } catch {
+            // ignore
+          }
+        }
         setSyncStatus('saved');
         return;
       }
@@ -584,6 +601,7 @@ function InfinityCastleForm({
       const localTs = latestDraftRef.current.updatedAt || '';
       const cloudTs = cloud.updatedAt || '';
       const preferCloud = !localTs || (cloudTs && cloudTs >= localTs);
+      const authoritativeSubmittedAt = cloud.submittedAt || null;
 
       if (preferCloud) {
         const reconciledAnswers = applyVitDefaultsIfEmpty(cloud.answers, authUserRef.current);
@@ -593,9 +611,7 @@ function InfinityCastleForm({
         setPasteMetrics(mergedPaste);
         setCopyMetrics(mergedCopy);
         setFirstOpenedAt(earliestOpened);
-        if (cloud.submittedAt) {
-          setSubmittedAt(cloud.submittedAt);
-        }
+        setSubmittedAt(authoritativeSubmittedAt);
         try {
           window.localStorage.setItem(
             storageKey,
@@ -606,7 +622,7 @@ function InfinityCastleForm({
               copyMetrics: mergedCopy,
               firstOpenedAt: earliestOpened,
               updatedAt: cloud.updatedAt,
-              submittedAt: cloud.submittedAt,
+              submittedAt: authoritativeSubmittedAt,
             } satisfies PersistedLocalDraft)
           );
         } catch {
@@ -618,9 +634,7 @@ function InfinityCastleForm({
         setPasteMetrics(mergedPaste);
         setCopyMetrics(mergedCopy);
         setFirstOpenedAt(earliestOpened);
-        if (cloud.submittedAt && !latestDraftRef.current.submittedAt) {
-          setSubmittedAt(cloud.submittedAt);
-        }
+        setSubmittedAt(authoritativeSubmittedAt);
         hasPendingCloudSyncRef.current = true;
         void flushCloudDraftNow();
       }
