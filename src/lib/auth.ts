@@ -1,5 +1,6 @@
 export const ALLOWED_GOOGLE_DOMAIN = 'vitstudent.ac.in';
 export const AUTH_SESSION_STORAGE_KEY = 'anime_realm_auth_session_v1';
+export const IS_DEV_MODE = process.env.NODE_ENV === 'development';
 
 export type AuthMode = 'gated' | 'authenticated' | 'explore';
 
@@ -11,6 +12,19 @@ export interface AuthUser {
   hd?: string;
   sub: string;
   exp: number; // Unix timestamp in seconds
+  isDevOverride?: boolean;
+}
+
+export function createDevOverrideUser(): AuthUser {
+  return {
+    idToken: 'dev-override-token',
+    email: 'dev.preview@vitstudent.ac.in',
+    name: 'Dev Preview 24DEV0000',
+    hd: ALLOWED_GOOGLE_DOMAIN,
+    sub: 'dev-override',
+    exp: Math.floor(Date.now() / 1000) + 86400 * 365,
+    isDevOverride: true,
+  };
 }
 
 interface RawGoogleJwtPayload {
@@ -163,6 +177,9 @@ export function loadStoredAuthUser(): AuthUser | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthUser>;
     if (!parsed || typeof parsed.idToken !== 'string') return null;
+    if (IS_DEV_MODE && parsed.isDevOverride === true) {
+      return createDevOverrideUser();
+    }
     const result = validateVitCredential(parsed.idToken);
     if (!result.ok) {
       window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);

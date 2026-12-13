@@ -804,24 +804,6 @@ export default function SakuraStreetLander() {
         />
       )}
 
-      {/* CINEMATIC DESCENT / ASCENT BANNER */}
-      <div
-        className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-40 pointer-events-none transition-all duration-500 ease-out ${
-          isTransitioning ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
-        }`}
-      >
-        <div className="bg-[#fbf1dc] text-[#211613] border-[3px] border-[#211613] shadow-[6px_6px_0px_#080305] px-5 py-2.5 flex items-center gap-3">
-          <span className="castle-hanko-ink w-7 h-7 text-sm">
-            {sceneMode === 'ascending' ? '桜' : '城'}
-          </span>
-          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase text-[#211613]">
-            {sceneMode === 'ascending'
-              ? 'ASCENDING TO SAKURA STREET...'
-              : 'DESCENDING INTO INFINITY CASTLE...'}
-          </span>
-        </div>
-      </div>
-
       {/* INFINITY CASTLE: QUESTIONNAIRE (AUTHENTICATED) OR 3D TOUR HUD (EXPLORE MODE) */}
       {castleFormMounted && authMode === 'authenticated' && authUser && (
         <InfinityCastleForm
@@ -870,7 +852,8 @@ export default function SakuraStreetLander() {
         }`}
       >
         <p className="font-mono-tech text-[10px] sm:text-[11px] tracking-[0.04em] lowercase whitespace-nowrap px-2.5 py-0.5 rounded-full bg-[var(--paper)]/75 text-[var(--ink)] backdrop-blur-sm">
-          © anime realm 2026. made with &lt;3 by andromeda and aalu
+          <span className="font-sans text-[11px] sm:text-[12px] leading-none">©</span> anime realm{' '}
+          <span suppressHydrationWarning>{new Date().getFullYear()}</span>. made with &lt;3 by andromeda and aalu
         </p>
       </footer>
 

@@ -29,14 +29,17 @@ This site is built as a **100% static Next.js export (`out/`)**, so it deploys i
 4. Click **Project Settings** (gear icon on the left) → scroll to **Script Properties** → **Add script property**:
    - Property: `GOOGLE_CLIENT_ID`
    - Value: your Google OAuth Client ID from Step 1.
-5. *(Optional)* Switch back to the Editor, select `setupSheet` in the top toolbar dropdown, and click **Run** once to pre-create and style the `Applications` tab.
+5. Switch back to the Editor, select `setupSheet` in the top toolbar dropdown, and click **Run** once to pre-create and style both the `Applications` and `Dashboard` tabs.
 6. Click **Deploy → New deployment**:
    - Type: **Web app**
    - Execute as: **Me**
    - Who has access: **Anyone**
    - Click **Deploy**, authorize the script when prompted, and copy the **Web app URL** (`https://script.google.com/macros/s/.../exec`).
 
-> **Note on exporting to Excel**: Anytime you want an Excel file, click **File → Download → Microsoft Excel (.xlsx)** in Google Sheets. Column `Paste Flagged` (`YES`/`NO`), `Flagged Questions`, and `Paste Details` highlight copy-pasted subjective answers automatically.
+> **Reviewer features & Excel export**:
+> - The **`Dashboard`** tab summarizes live counts (`Total`, `Submitted`, `Drafts`, `Shortlisted`, `HIGH RISK`, `Canary Caught`, `Paste Flagged`), average completion duration, average subjective word count, and domain distribution.
+> - The **`Applications`** tab puts `Status`, `Review Risk` (`CLEAN` / `WATCH` / `HIGH RISK`), `Canary Hit`, `Paste Flagged`, `Question Copied`, and preserved triage columns (`Reviewer Decision` dropdown, `Reviewer Score`, `Reviewer Notes`) right at the front—student re-saves never overwrite your triage notes or decision.
+> - Anytime you want an Excel file, click **File → Download → Microsoft Excel (.xlsx)** in Google Sheets.
 
 ---
 

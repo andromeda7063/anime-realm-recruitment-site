@@ -16,11 +16,14 @@ import {
   CASTLE_SECTIONS,
   CASTLE_STOPS,
   DOMAIN_CODES,
+  MAX_NAME_LENGTH,
   RECRUITMENT_INTRO_PARAGRAPHS,
   TOTAL_QUESTIONS,
   getAnsweredQuestionCount,
+  getInvalidStops,
   getMissingRequiredStops,
   isQuestionAnswered,
+  validateFieldAnswer,
   type CastleSectionId,
   type CastleStop,
   type FormAnswers,
@@ -36,6 +39,13 @@ import {
   summarizePasteMetrics,
   type PasteMetricsMap,
 } from '@/lib/pasteTracker';
+import {
+  COPY_GUARD_RULES,
+  mergeCopyMetrics,
+  recordQuestionCopy,
+  transformCopiedQuestion,
+  type CopyMetricsMap,
+} from '@/lib/copyGuard';
 import {
   getAppsScriptEndpoint,
   loadCloudProgress,
@@ -57,6 +67,8 @@ interface PersistedLocalDraft {
   answers: FormAnswers;
   otherDomainText: string;
   pasteMetrics: PasteMetricsMap;
+  copyMetrics?: CopyMetricsMap;
+  firstOpenedAt?: string | null;
   updatedAt: string | null;
   submittedAt: string | null;
 }
@@ -120,7 +132,7 @@ const CastleSpineNav = memo(function CastleSpineNav({
 }: CastleSpineNavProps) {
   return (
     <nav
-      aria-label="Infinity Castle Wings"
+      aria-label="Questionnaire Sections"
       className="hidden md:flex fixed right-4 top-1/2 -translate-y-1/2 z-30 flex-col items-end gap-1.5 select-none"
     >
       <div className="bg-[#120709]/95 border-[2.5px] border-[#fbf1dc] shadow-[5px_5px_0px_#060204] p-2 flex flex-col gap-1.5">
@@ -325,6 +337,8 @@ function InfinityCastleForm({
   const [answers, setAnswers] = useState<FormAnswers>({});
   const [otherDomainText, setOtherDomainText] = useState('');
   const [pasteMetrics, setPasteMetrics] = useState<PasteMetricsMap>({});
+  const [copyMetrics, setCopyMetrics] = useState<CopyMetricsMap>({});
+  const [firstOpenedAt, setFirstOpenedAt] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -333,7 +347,7 @@ function InfinityCastleForm({
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
 
   const storageKey = `${STORAGE_KEY_PREFIX}${authUser.email.toLowerCase()}`;
-  const hasCloudEndpoint = Boolean(getAppsScriptEndpoint());
+  const hasCloudEndpoint = !authUser.isDevOverride && Boolean(getAppsScriptEndpoint());
 
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const hydratedRef = useRef(false);
@@ -351,6 +365,8 @@ function InfinityCastleForm({
     answers,
     otherDomainText,
     pasteMetrics,
+    copyMetrics,
+    firstOpenedAt,
     updatedAt: lastUpdatedAtRef.current,
     submittedAt,
   });
@@ -358,6 +374,8 @@ function InfinityCastleForm({
     answers,
     otherDomainText,
     pasteMetrics,
+    copyMetrics,
+    firstOpenedAt,
     updatedAt: lastUpdatedAtRef.current,
     submittedAt,
   };
@@ -386,6 +404,8 @@ function InfinityCastleForm({
         answeredCount: getAnsweredQuestionCount(snapshot.answers),
         pasteMetrics: snapshot.pasteMetrics,
         pasteSummary: summarizePasteMetrics(snapshot.pasteMetrics, snapshot.answers),
+        copyMetrics: snapshot.copyMetrics || {},
+        firstOpenedAt: snapshot.firstOpenedAt || null,
         updatedAt,
       };
     },
@@ -465,6 +485,8 @@ function InfinityCastleForm({
       answers: {},
       otherDomainText: '',
       pasteMetrics: {},
+      copyMetrics: {},
+      firstOpenedAt: null,
       updatedAt: null,
       submittedAt: null,
     };
@@ -485,6 +507,12 @@ function InfinityCastleForm({
           if (parsed.pasteMetrics && typeof parsed.pasteMetrics === 'object') {
             localDraft.pasteMetrics = parsed.pasteMetrics;
           }
+          if (parsed.copyMetrics && typeof parsed.copyMetrics === 'object') {
+            localDraft.copyMetrics = parsed.copyMetrics;
+          }
+          if (typeof parsed.firstOpenedAt === 'string' && parsed.firstOpenedAt) {
+            localDraft.firstOpenedAt = parsed.firstOpenedAt;
+          }
           if (typeof parsed.updatedAt === 'string') {
             localDraft.updatedAt = parsed.updatedAt;
           }
@@ -497,13 +525,16 @@ function InfinityCastleForm({
       // Ignore storage errors
     }
 
+    const hydratedOpenedAt = localDraft.firstOpenedAt || new Date().toISOString();
     const hydratedAnswers = applyVitDefaultsIfEmpty(localDraft.answers, authUserRef.current);
-    localDraft = { ...localDraft, answers: hydratedAnswers };
+    localDraft = { ...localDraft, answers: hydratedAnswers, firstOpenedAt: hydratedOpenedAt };
     lastUpdatedAtRef.current = localDraft.updatedAt;
 
     setAnswers(localDraft.answers);
     setOtherDomainText(localDraft.otherDomainText);
     setPasteMetrics(localDraft.pasteMetrics);
+    setCopyMetrics(localDraft.copyMetrics || {});
+    setFirstOpenedAt(hydratedOpenedAt);
     setSubmittedAt(localDraft.submittedAt);
     hydratedRef.current = true;
 
@@ -522,7 +553,7 @@ function InfinityCastleForm({
         } else if (res.error.code === 'UNCONFIGURED') {
           setSyncStatus('local');
         } else {
-          setSyncStatus('local');
+          setSyncStatus('error');
         }
         return;
       }
@@ -537,6 +568,19 @@ function InfinityCastleForm({
         latestDraftRef.current.pasteMetrics,
         cloud.pasteMetrics
       );
+      const mergedCopy = mergeCopyMetrics(
+        latestDraftRef.current.copyMetrics,
+        cloud.copyMetrics
+      );
+      const localOpened = latestDraftRef.current.firstOpenedAt || '';
+      const cloudOpened = cloud.firstOpenedAt || '';
+      const earliestOpened =
+        localOpened && cloudOpened
+          ? localOpened <= cloudOpened
+            ? localOpened
+            : cloudOpened
+          : cloudOpened || localOpened || new Date().toISOString();
+
       const localTs = latestDraftRef.current.updatedAt || '';
       const cloudTs = cloud.updatedAt || '';
       const preferCloud = !localTs || (cloudTs && cloudTs >= localTs);
@@ -547,6 +591,8 @@ function InfinityCastleForm({
         setAnswers(reconciledAnswers);
         setOtherDomainText(cloud.otherDomainText);
         setPasteMetrics(mergedPaste);
+        setCopyMetrics(mergedCopy);
+        setFirstOpenedAt(earliestOpened);
         if (cloud.submittedAt) {
           setSubmittedAt(cloud.submittedAt);
         }
@@ -557,6 +603,8 @@ function InfinityCastleForm({
               answers: reconciledAnswers,
               otherDomainText: cloud.otherDomainText,
               pasteMetrics: mergedPaste,
+              copyMetrics: mergedCopy,
+              firstOpenedAt: earliestOpened,
               updatedAt: cloud.updatedAt,
               submittedAt: cloud.submittedAt,
             } satisfies PersistedLocalDraft)
@@ -566,8 +614,10 @@ function InfinityCastleForm({
         }
         setSyncStatus('saved');
       } else {
-        // Local edits are newer than cloud: preserve paste metrics from both and push local to cloud
+        // Local edits are newer than cloud: preserve telemetry from both and push local to cloud
         setPasteMetrics(mergedPaste);
+        setCopyMetrics(mergedCopy);
+        setFirstOpenedAt(earliestOpened);
         if (cloud.submittedAt && !latestDraftRef.current.submittedAt) {
           setSubmittedAt(cloud.submittedAt);
         }
@@ -622,7 +672,7 @@ function InfinityCastleForm({
         void flushCloudDraftNow();
       }, 2400);
     }
-  }, [answers, otherDomainText, pasteMetrics, flushCloudDraftNow, flushLocalDraftNow, hasCloudEndpoint]);
+  }, [answers, otherDomainText, pasteMetrics, copyMetrics, flushCloudDraftNow, flushLocalDraftNow, hasCloudEndpoint]);
 
   useEffect(() => {
     const handlePageHide = () => {
@@ -651,7 +701,54 @@ function InfinityCastleForm({
       ? CASTLE_STOPS[activeStopIndex]
       : null;
 
+  // Document-level copy interception while viewing any protected subjective question.
+  // Never intercepts selections inside <textarea> or <input> elements.
+  useEffect(() => {
+    if (!visible || !activeStop || activeStop.kind !== 'question') return;
+    if (!(activeStop.id in COPY_GUARD_RULES)) return;
+
+    const questionId = activeStop.id;
+    const questionText = [activeStop.prompt, activeStop.helper].filter(Boolean).join(' ');
+
+    const onDocCopy = (e: globalThis.ClipboardEvent) => {
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement) {
+        return;
+      }
+
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+
+      const anchorEl =
+        sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+      const focusEl =
+        sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode?.parentElement;
+      if (anchorEl?.closest('textarea, input') || focusEl?.closest('textarea, input')) {
+        return;
+      }
+
+      const selected = sel.toString();
+      const transformed = transformCopiedQuestion(questionId, selected, questionText);
+      if (transformed && e.clipboardData) {
+        e.preventDefault();
+        e.clipboardData.setData('text/plain', transformed);
+        userDirtyRef.current = true;
+        setCopyMetrics((prev) => recordQuestionCopy(prev, questionId));
+      }
+    };
+
+    document.addEventListener('copy', onDocCopy);
+    return () => {
+      document.removeEventListener('copy', onDocCopy);
+    };
+  }, [visible, activeStop]);
+
   const missingRequired = useMemo(() => getMissingRequiredStops(answers), [answers]);
+  const invalidStops = useMemo(() => getInvalidStops(answers), [answers]);
+  const activeFieldError = useMemo(
+    () => (activeStop ? validateFieldAnswer(activeStop.id, answers[activeStop.id]) : null),
+    [activeStop, answers]
+  );
   const answeredCount = useMemo(() => getAnsweredQuestionCount(answers), [answers]);
   const answeredSignature = useMemo(
     () => CASTLE_STOPS.map((s) => (isQuestionAnswered(s, answers) ? '1' : '0')).join(''),
@@ -772,8 +869,25 @@ function InfinityCastleForm({
 
   const handleSubmit = async () => {
     setSubmitError(null);
-    if (missingRequired.length > 0) {
+    const trimmedAnswers: FormAnswers = {};
+    for (const [key, val] of Object.entries(answers)) {
+      if (typeof val === 'string') {
+        const cleaned = val.trim();
+        trimmedAnswers[key] = key === 'regNumber' ? cleaned.toUpperCase() : cleaned;
+      } else {
+        trimmedAnswers[key] = val;
+      }
+    }
+    setAnswers(trimmedAnswers);
+    latestDraftRef.current.answers = trimmedAnswers;
+
+    const currentMissing = getMissingRequiredStops(trimmedAnswers);
+    const currentInvalid = getInvalidStops(trimmedAnswers);
+    if (currentMissing.length > 0 || currentInvalid.length > 0) {
       setShowMissingAlert(true);
+      if (currentInvalid.length > 0 && currentMissing.length === 0) {
+        setSubmitError(currentInvalid[0].error);
+      }
       return;
     }
 
@@ -784,6 +898,15 @@ function InfinityCastleForm({
       return;
     }
 
+    // Cancel any pending debounced cloud auto-save so it cannot race with final submission,
+    // and ensure localStorage has the latest snapshot before sending to Apps Script.
+    if (cloudSyncTimerRef.current !== null) {
+      clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    hasPendingCloudSyncRef.current = false;
+    flushLocalDraftNow();
+
     setSubmitting(true);
     const nowIso = new Date().toISOString();
     lastUpdatedAtRef.current = nowIso;
@@ -793,21 +916,25 @@ function InfinityCastleForm({
         const res = await submitApplicationToCloud(
           authUser.idToken,
           buildSyncPayload({
-            answers,
+            answers: trimmedAnswers,
             otherDomainText,
             pasteMetrics,
+            copyMetrics,
+            firstOpenedAt,
             updatedAt: nowIso,
             submittedAt,
           })
         );
 
         if (!res.ok) {
+          hasPendingCloudSyncRef.current = true;
           if (res.error.code === 'AUTH_EXPIRED') {
             setSyncStatus('reauth');
             setSubmitError(res.error.message);
             onRequireReauth();
             return;
           }
+          setSyncStatus('error');
           throw new Error(res.error.message);
         }
 
@@ -819,9 +946,11 @@ function InfinityCastleForm({
           window.localStorage.setItem(
             storageKey,
             JSON.stringify({
-              answers,
+              answers: trimmedAnswers,
               otherDomainText,
               pasteMetrics,
+              copyMetrics,
+              firstOpenedAt,
               updatedAt: res.data.updatedAt,
               submittedAt: res.data.submittedAt,
             } satisfies PersistedLocalDraft)
@@ -836,9 +965,11 @@ function InfinityCastleForm({
           window.localStorage.setItem(
             storageKey,
             JSON.stringify({
-              answers,
+              answers: trimmedAnswers,
               otherDomainText,
               pasteMetrics,
+              copyMetrics,
+              firstOpenedAt,
               updatedAt: nowIso,
               submittedAt: nowIso,
             } satisfies PersistedLocalDraft)
@@ -933,14 +1064,14 @@ function InfinityCastleForm({
             {currentSectionMeta.kanji}
           </span>
           <div className="flex flex-col leading-none">
-            <span className="font-mono-tech text-[9px] sm:text-[10px] font-bold tracking-[0.15em] uppercase text-[#7b4a34]">
-              {currentSectionMeta.motifLabel}
+            <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.08em] text-[#211613] uppercase">
+              {currentSectionMeta.shortTitle}
             </span>
-            <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.08em] text-[#211613] uppercase mt-0.5">
-              {activeStop?.questionNumber
-                ? `Q${String(activeStop.questionNumber).padStart(2, '0')} / ${TOTAL_QUESTIONS}`
-                : currentSectionMeta.shortTitle}
-            </span>
+            {activeStop?.questionNumber && (
+              <span className="font-mono-tech text-[9px] sm:text-[10px] font-bold tracking-[0.12em] uppercase text-[#7b4a34] mt-0.5">
+                {`Q${String(activeStop.questionNumber).padStart(2, '0')} / ${TOTAL_QUESTIONS}`}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1069,7 +1200,7 @@ function InfinityCastleForm({
                     {/* Clickable 4-Wing Architectural Map Preview */}
                     <div className="mt-4 pt-3.5 border-t-2 border-dashed border-[#211613]/25">
                       <p className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.18em] text-[#7b4a34] mb-2">
-                        4 CASTLE WINGS TO TRAVERSE (CLICK ANY TO JUMP):
+                        4 SECTIONS TO COMPLETE (CLICK ANY TO JUMP):
                       </p>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {wingStats.map((w) => (
@@ -1114,7 +1245,7 @@ function InfinityCastleForm({
                       onClick={() => onJumpToStop(activeStop.index + 1)}
                       className="px-5 py-2 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#211613] font-display text-xs sm:text-sm uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer"
                     >
-                      ENTER WING I →
+                      START SECTION A →
                     </button>
                   </div>
                 </div>
@@ -1138,22 +1269,12 @@ function InfinityCastleForm({
 
                   {/* Main Washi Registry Card Column */}
                   <div className="flex-1 min-w-0 flex flex-col">
-                    {/* Top Registration Strip (distinct for Identity vs Signal links!) */}
-                    <div
-                      className={`shrink-0 px-5 py-2.5 sm:px-6 border-b-[2.5px] border-[#211613] flex flex-wrap items-center justify-between gap-2 ${
-                        activeStop.cardVariant === 'signal'
-                          ? 'bg-[#211613] text-[#fbf1dc]'
-                          : 'bg-[#f1e1c2] text-[#211613] pattern-halftone-ink'
-                      }`}
-                    >
+                    {/* Top Registration Strip */}
+                    <div className="shrink-0 px-5 py-2.5 sm:px-6 border-b-[2.5px] border-[#211613] flex flex-wrap items-center justify-between gap-2 bg-[#f1e1c2] text-[#211613] pattern-halftone-ink">
                       <div className="flex items-center gap-2">
                         <span className="sm:hidden castle-hanko-ink w-6 h-6 text-xs">{CASTLE_SECTIONS.A.kanji}</span>
-                        <span
-                          className={`font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] ${
-                            activeStop.cardVariant === 'signal' ? 'text-[#f4b459]' : 'text-[#8e2d20]'
-                          }`}
-                        >
-                          {activeStop.tagLabel || 'WING I // PERSONAL'}
+                        <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-[#8e2d20]">
+                          {activeStop.tagLabel || 'SECTION A // PERSONAL'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em]">
@@ -1196,43 +1317,42 @@ function InfinityCastleForm({
                       )}
 
                       <div className="mt-4">
-                        {activeStop.cardVariant === 'signal' ? (
-                          <div className="flex items-stretch">
-                            <span className="shrink-0 px-3 flex items-center bg-[#211613] text-[#f4b459] border-y-[2.5px] border-l-[2.5px] border-[#211613] font-mono-tech text-xs font-bold select-none">
-                              URL
-                            </span>
-                            <input
-                              id={`q-${activeStop.id}`}
-                              type={activeStop.inputType || 'url'}
-                              value={activeAnswerStr}
-                              onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') e.preventDefault();
-                              }}
-                              placeholder={activeStop.placeholder}
-                              className="castle-input-washi"
-                            />
-                          </div>
-                        ) : (
-                          <input
-                            id={`q-${activeStop.id}`}
-                            type={activeStop.inputType || 'text'}
-                            value={activeAnswerStr}
-                            onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') e.preventDefault();
-                            }}
-                            placeholder={activeStop.placeholder}
-                            className="castle-input-washi"
-                          />
+                        <input
+                          id={`q-${activeStop.id}`}
+                          type={activeStop.inputType || 'text'}
+                          maxLength={activeStop.id === 'fullName' ? MAX_NAME_LENGTH : undefined}
+                          value={activeAnswerStr}
+                          onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
+                          onBlur={() => {
+                            const cleaned = activeAnswerStr.trim();
+                            const normalized =
+                              activeStop.id === 'regNumber' ? cleaned.toUpperCase() : cleaned;
+                            if (normalized !== activeAnswerStr) {
+                              setFieldValue(activeStop.id, normalized);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.preventDefault();
+                          }}
+                          placeholder={activeStop.placeholder}
+                          aria-invalid={activeFieldError ? true : undefined}
+                          className="castle-input-washi"
+                        />
+                        {activeFieldError && (
+                          <p
+                            role="alert"
+                            className="mt-2 font-mono-tech text-[11px] font-bold text-[#c93828]"
+                          >
+                            {activeFieldError}
+                          </p>
                         )}
                       </div>
                     </div>
 
                     {/* Pinned Washi Footer */}
                     <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f2e2c4] border-t-[2.5px] border-[#211613] flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
-                      <span className={activeAnswered ? 'text-[#c93828] font-bold' : 'text-[#6c5244]'}>
-                        {activeAnswered ? '■ STAMPED' : '□ UNSTAMPED'}
+                      <span className="text-[#6c5244]">
+                        {activeAnswered ? '' : 'UNANSWERED'}
                       </span>
                       <div className="flex items-center gap-2 ml-auto">
                         <button
@@ -1248,7 +1368,7 @@ function InfinityCastleForm({
                           className="px-4 py-1.5 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
                         >
                           {activeStop.localIndex === activeStop.localCount - 1
-                            ? 'LEAP TO WING II →'
+                            ? 'NEXT: SECTION B →'
                             : 'NEXT →'}
                         </button>
                       </div>
@@ -1271,7 +1391,7 @@ function InfinityCastleForm({
                         {CASTLE_SECTIONS.B.kanji}
                       </span>
                       <span className="text-[#181312] font-bold">
-                        {activeStop.tagLabel || 'WING II // ARCHITECTURAL MAP'}
+                        {activeStop.tagLabel || 'SECTION B // TECHNICAL'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 bg-[#faf4e8] px-2 py-1 border-2 border-[#181312]">
@@ -1392,8 +1512,8 @@ function InfinityCastleForm({
 
                   {/* Pinned Sketch Map Footer */}
                   <div className="relative z-10 shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#f1e7d5] border-t-[2.5px] border-[#181312] flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
-                    <span className={activeAnswered ? 'text-[#c93828] font-bold' : 'text-[#594b45]'}>
-                      {activeAnswered ? '◆ INKED ON MAP' : '◇ UNCHARTED'}
+                    <span className="text-[#594b45]">
+                      {activeAnswered ? '' : 'UNANSWERED'}
                     </span>
                     <div className="flex items-center gap-2 ml-auto">
                       <button
@@ -1409,7 +1529,7 @@ function InfinityCastleForm({
                         className="px-4 py-1.5 bg-[#181312] hover:bg-[#c93828] text-[#faf4e8] border-2 border-[#181312] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
                       >
                         {activeStop.localIndex === activeStop.localCount - 1
-                          ? 'ENTER LOTUS TEMPLE →'
+                          ? 'NEXT: SECTION C →'
                           : 'NEXT →'}
                       </button>
                     </div>
@@ -1483,8 +1603,8 @@ function InfinityCastleForm({
 
                   {/* Pinned Lotus Temple Footer */}
                   <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#051014] border-t-2 border-[#7ce6c8]/40 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
-                    <span className={activeAnswered ? 'text-[#7ce6c8] font-bold' : 'text-[#a6ddff]/65'}>
-                      {activeAnswered ? '✿ CASE SOLVED' : '○ AWAITING DESIGN'}
+                    <span className="text-[#a6ddff]/65">
+                      {activeAnswered ? '' : 'UNANSWERED'}
                     </span>
                     <div className="flex items-center gap-2 ml-auto">
                       <button
@@ -1500,7 +1620,7 @@ function InfinityCastleForm({
                         className="px-4 py-1.5 bg-[#f06834] hover:bg-[#ff7f4d] text-[#fff8ec] border-2 border-[#fff8ec] shadow-[3px_3px_0px_#38c49e] font-bold transition-colors cursor-pointer active:translate-y-0.5"
                       >
                         {activeStop.localIndex === activeStop.localCount - 1
-                          ? 'ASCEND TO WING IV →'
+                          ? 'NEXT: SECTION D →'
                           : 'NEXT CASE →'}
                       </button>
                     </div>
@@ -1521,7 +1641,7 @@ function InfinityCastleForm({
                           {CASTLE_SECTIONS.D.kanji}
                         </span>
                         <span className="font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-[#edb8c4]">
-                          {activeStop.tagLabel || 'WING IV // BYOBU FOLIO'}
+                          {activeStop.tagLabel || 'SECTION D // VISION'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em]">
@@ -1588,8 +1708,8 @@ function InfinityCastleForm({
 
                   {/* Pinned Byobu Footer */}
                   <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 bg-[#130c0e] border-t-2 border-[#e8c26b]/45 flex items-center justify-between gap-2 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.14em]">
-                    <span className={activeAnswered ? 'text-[#edb8c4] font-bold' : 'text-[#fbf1dc]/55'}>
-                      {activeAnswered ? '✿ INSCRIBED' : '○ OPEN PAGE'}
+                    <span className="text-[#fbf1dc]/55">
+                      {activeAnswered ? '' : 'UNANSWERED'}
                     </span>
                     <div className="flex items-center gap-2 ml-auto">
                       <button
@@ -1695,7 +1815,7 @@ function InfinityCastleForm({
                           STAMP &amp; SUBMIT YOUR DOSSIER
                         </h2>
                         <p className="font-mono-tech text-xs text-[#593f34] leading-relaxed mb-4">
-                          Inspect all four Castle Wings below. Click any wing stamp to revisit it, or seal your application when ready.
+                          Inspect all four sections below. Click any section to revisit it, or submit your application when ready.
                         </p>
 
                         {/* 4-Wing Stamp Breakdown Grid */}
@@ -1777,6 +1897,27 @@ function InfinityCastleForm({
                                     className="px-2 py-1 bg-[#fbf1dc] hover:bg-[#c93828] hover:text-[#fff8eb] text-[#211613] border border-[#211613] font-mono-tech text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors"
                                   >
                                     Q{String(ms.questionNumber).padStart(2, '0')} · {ms.sectionId}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {invalidStops.length > 0 && (
+                            <div className="mt-3 pt-2.5 border-t border-dashed border-[#c93828]/45">
+                              <p className="font-mono-tech text-[10.5px] uppercase tracking-[0.08em] mb-2 text-[#c93828] font-bold">
+                                Fix invalid fields (click to jump):
+                              </p>
+                              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+                                {invalidStops.map(({ stop, error }) => (
+                                  <button
+                                    key={stop.id}
+                                    type="button"
+                                    title={error}
+                                    onClick={() => onJumpToStop(stop.index)}
+                                    className="px-2 py-1 bg-[#c93828] hover:bg-[#211613] text-[#fff8eb] border border-[#211613] font-mono-tech text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors"
+                                  >
+                                    Q{String(stop.questionNumber).padStart(2, '0')} · {stop.tagLabel || stop.sectionId}
                                   </button>
                                 ))}
                               </div>

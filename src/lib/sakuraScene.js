@@ -12,6 +12,11 @@ import {
   mergeStaticGroup,
   disposeSceneTree
 } from './scenePerf';
+import {
+  UTILITY_POLE_CONFIG,
+  buildOverheadHazards,
+  resolvePuffClearance
+} from './sakuraClearance';
 
 const CASTLE_FOG_HEX = 0x14080a;
 const CASTLE_BG_HEX = 0x100608;
@@ -35,50 +40,62 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       let rafId = 0;
       const perfTier = detectPerfTier();
 
-      // 1. THEME PALETTES: WARM NEWSPRINT RISO (DAY) & COZY LANTERN EVENING (NIGHT)
+      // 1. THEME PALETTES: CEL-SHADED GOLDEN SUNSET (DAY) & COZY LANTERN EVENING (NIGHT)
       const THEMES = {
         day: {
           name: 'day',
           isNight: false,
-          skyTop: new THREE.Color(0xecd4b3),
-          skyBottom: new THREE.Color(0xfdf3df),
-          skyDot: new THREE.Color(0xd2ad85),
-          sunGlow: new THREE.Color(0xfff4d6),
-          fogHex: 0xf8ebd3,
-          inkHex: 0x2c221d,
-          inkColor: new THREE.Color(0x2c221d),
-          ambientTint: new THREE.Color(1.02, 0.96, 0.87),
-          shadowTint: new THREE.Color(0x4e3b31),
-          sunDir: new THREE.Vector3(0.46, 0.74, 0.48).normalize(),
-          roadBase: new THREE.Color(0xe8dac4),
-          roadLineHex: 0xfef8ec,
-          roadDashHex: 0xf9f0df,
-          curbHex: 0xefe2cc,
-          groundHex: 0xf4e8d3,
-          sakuraHighlight: new THREE.Color(0xfff1f4),
-          sakuraMid: new THREE.Color(0xf5c4d0),
-          sakuraShadow: new THREE.Color(0xd992a6),
-          sakuraPaleHighlight: new THREE.Color(0xfff9fa),
-          sakuraPaleMid: new THREE.Color(0xfadce3),
-          sakuraPaleShadow: new THREE.Color(0xe2aab8),
-          sakuraDeepHighlight: new THREE.Color(0xffe4ec),
-          sakuraDeepMid: new THREE.Color(0xee9fb5),
-          sakuraDeepShadow: new THREE.Color(0xc9708a),
-          sakuraEdgeHex: 0x5d3d45,
-          airPetalHex: 0xf5c6d0,
-          fallenPetalHexes: [0xfde2e7, 0xefb7c4, 0xd88fa2],
-          lampLensOffHex: 0xf2e4c8,
+          skyTop: new THREE.Color(0x5a6899),
+          skyMid: new THREE.Color(0xdc838a),
+          skyBottom: new THREE.Color(0xf7b690),
+          skyHorizonGlow: new THREE.Color(0xffd294),
+          horizonHazeColor: new THREE.Color(0xf6b990),
+          skyDot: new THREE.Color(0x7c648a),
+          sunGlow: new THREE.Color(0xfff3c8),
+          sunRimColor: new THREE.Color(0xffcf88),
+          sunBackDir: new THREE.Vector3(0.055, 0.145, -0.988).normalize(),
+          fogHex: 0xf5b892,
+          fogDensity: 0.0094,
+          inkHex: 0x2d1f2b,
+          inkColor: new THREE.Color(0x2d1f2b),
+          ambientTint: new THREE.Color(1.08, 0.90, 0.80),
+          shadowTint: new THREE.Color(0x694568),
+          sunDir: new THREE.Vector3(0.76, 0.38, -0.52).normalize(),
+          roadBase: new THREE.Color(0xc9a39b),
+          roadLineHex: 0xfff1dc,
+          roadDashHex: 0xfce2c6,
+          curbHex: 0xdcb49e,
+          groundHex: 0xd2a18e,
+          sakuraHighlight: new THREE.Color(0xffe6d4),
+          sakuraMid: new THREE.Color(0xf294a0),
+          sakuraShadow: new THREE.Color(0xa45678),
+          sakuraPaleHighlight: new THREE.Color(0xfff2e4),
+          sakuraPaleMid: new THREE.Color(0xf7b0b8),
+          sakuraPaleShadow: new THREE.Color(0xb86d8c),
+          sakuraDeepHighlight: new THREE.Color(0xffceb6),
+          sakuraDeepMid: new THREE.Color(0xdf7288),
+          sakuraDeepShadow: new THREE.Color(0x8c4266),
+          sakuraEdgeHex: 0x542c42,
+          airPetalHex: 0xffc2b6,
+          fallenPetalHexes: [0xffd4c2, 0xf296a2, 0xc06680],
+          lampLensOffHex: 0xf7deb6,
           lampLensOnHex: 0xffdf96,
-          catEyeHex: 0x2c221d
+          catEyeHex: 0x2d1f2b
         },
         night: {
           name: 'night',
           isNight: true,
           skyTop: new THREE.Color(0x0b0f22),
+          skyMid: new THREE.Color(0x161b38),
           skyBottom: new THREE.Color(0x232645),
+          skyHorizonGlow: new THREE.Color(0x282d52),
+          horizonHazeColor: new THREE.Color(0x191d38),
           skyDot: new THREE.Color(0x333966),
           sunGlow: new THREE.Color(0x3a325c),
+          sunRimColor: new THREE.Color(0x5b6ca3),
+          sunBackDir: new THREE.Vector3(0.10, 0.22, -0.97).normalize(),
           fogHex: 0x191d38,
+          fogDensity: 0.0112,
           inkHex: 0x090814,
           inkColor: new THREE.Color(0x090814),
           ambientTint: new THREE.Color(0.38, 0.40, 0.56),
@@ -111,12 +128,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       const sharedUniforms = {
         uLightDir: { value: THEMES.day.sunDir.clone() },
+        uSunBackDir: { value: THEMES.day.sunBackDir.clone() },
+        uSunRimColor: { value: THEMES.day.sunRimColor.clone() },
         uInkColor: { value: THEMES.day.inkColor.clone() },
         uAmbientTint: { value: THEMES.day.ambientTint.clone() },
         uShadowTint: { value: THEMES.day.shadowTint.clone() },
         uFogColor: { value: new THREE.Color(THEMES.day.fogHex) },
-        uFogDensity: { value: 0.0112 },
-        uFogDensitySq: { value: 0.0112 * 0.0112 },
+        uFogDensity: { value: THEMES.day.fogDensity },
+        uFogDensitySq: { value: THEMES.day.fogDensity * THEMES.day.fogDensity },
         uNightFactor: { value: 0.0 },
         uTime: { value: 0.0 }
       };
@@ -154,7 +173,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       scene.background = new THREE.Color(THEMES.day.fogHex);
       scene.fog = new THREE.FogExp2(THEMES.day.fogHex, sharedUniforms.uFogDensity.value);
 
-      const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.1, 270);
+      const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.1, 360);
       let baseFov = 46;
       const CAM_Z_START = 56.0;
       const CAM_Z_END = -39.8;
@@ -163,13 +182,17 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       camera.position.set(0, CAM_EYE_Y, CAM_Z_START);
       camera.rotation.set(CAM_PITCH, 0, 0);
 
-      // 3. WARM SUNLIT SKY DOME, TWINKLING STARS & MANGA MOON (CAMERA-LOCKED HALFTONES)
+      // 3. CEL-SHADED SUNSET SKY DOME, TWINKLING STARS & MANGA MOON (CAMERA-LOCKED HALFTONES)
       const skyUniforms = {
         uSkyTop: { value: THEMES.day.skyTop.clone() },
+        uSkyMid: { value: THEMES.day.skyMid.clone() },
         uSkyBottom: { value: THEMES.day.skyBottom.clone() },
+        uSkyHorizonGlow: { value: THEMES.day.skyHorizonGlow.clone() },
         uSkyDot: { value: THEMES.day.skyDot.clone() },
         uSunGlow: { value: THEMES.day.sunGlow.clone() },
-        uNightFactor: sharedUniforms.uNightFactor
+        uSunBackDir: sharedUniforms.uSunBackDir,
+        uNightFactor: sharedUniforms.uNightFactor,
+        uTime: sharedUniforms.uTime
       };
 
       const skyMat = new THREE.ShaderMaterial({
@@ -184,20 +207,80 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         `,
         fragmentShader: `
           uniform vec3 uSkyTop;
+          uniform vec3 uSkyMid;
           uniform vec3 uSkyBottom;
+          uniform vec3 uSkyHorizonGlow;
           uniform vec3 uSkyDot;
           uniform vec3 uSunGlow;
+          uniform vec3 uSunBackDir;
           uniform float uNightFactor;
+          uniform float uTime;
           varying vec3 vDir;
 
           void main() {
-            float h = clamp(vDir.y * 1.45 + 0.08, 0.0, 1.0);
-            vec3 col = mix(uSkyBottom, uSkyTop, pow(h, 0.72));
+            vec3 dir = normalize(vDir);
+            float h = clamp(dir.y * 1.45 + 0.06, 0.0, 1.0);
 
-            // Warm golden afternoon sun glow low down the street horizon (Day)
-            vec3 sunVec = normalize(vec3(0.24, 0.34, -0.91));
-            float sunAmt = pow(max(dot(normalize(vDir), sunVec), 0.0), 7.5);
-            col = mix(col, uSunGlow, sunAmt * mix(0.55, 0.16, uNightFactor));
+            vec3 col;
+            if (uNightFactor > 0.5) {
+              col = mix(uSkyBottom, uSkyTop, pow(h, 0.72));
+              vec3 sunVec = normalize(vec3(0.24, 0.34, -0.91));
+              float sunAmt = pow(max(dot(dir, sunVec), 0.0), 7.5);
+              col = mix(col, uSunGlow, sunAmt * 0.16);
+            } else {
+              // 4-stop sunset gradient with subtle cel-shaded elevation bands
+              float hCel = floor(h * 7.0) / 7.0;
+              float hBand = mix(h, hCel, 0.22);
+              if (hBand < 0.18) {
+                col = mix(uSkyHorizonGlow, uSkyBottom, hBand / 0.18);
+              } else if (hBand < 0.48) {
+                col = mix(uSkyBottom, uSkyMid, (hBand - 0.18) / 0.30);
+              } else {
+                col = mix(uSkyMid, uSkyTop, pow((hBand - 0.48) / 0.52, 0.85));
+              }
+
+              // Warm horizon afterglow concentrated down the street toward the setting sun
+              vec2 dirXZ = normalize(vec2(dir.x, dir.z) + vec2(0.0, -0.0001));
+              vec2 sunXZ = normalize(vec2(uSunBackDir.x, uSunBackDir.z));
+              float azimuthFocus = pow(max(dot(dirXZ, sunXZ), 0.0), 2.5);
+              float horizonBand = exp(-abs(dir.y - 0.03) * 8.5);
+              col = mix(col, uSkyHorizonGlow, horizonBand * azimuthFocus * 0.52);
+
+              // Stylized cel-shaded setting sun + concentric halos
+              float sunDot = clamp(dot(dir, normalize(uSunBackDir)), -1.0, 1.0);
+              float sunAngle = acos(sunDot);
+              float radialBloom = pow(max(sunDot, 0.0), 8.0) * 0.38;
+              col = mix(col, uSunGlow, radialBloom);
+
+              float outerHalo = smoothstep(0.155, 0.140, sunAngle) * 0.16;
+              col = mix(col, uSkyHorizonGlow, outerHalo);
+
+              float innerHalo = smoothstep(0.095, 0.088, sunAngle) * 0.34;
+              col = mix(col, vec3(1.0, 0.86, 0.56), innerHalo);
+
+              float sunDisc = smoothstep(0.068, 0.063, sunAngle);
+              col = mix(col, vec3(1.0, 0.97, 0.86), sunDisc);
+
+              // Simplistic cel-shaded sunset cloud ribbons (flat bottoms, rounded tops)
+              if (dir.y > 0.06 && dir.y < 0.48) {
+                float az = atan(dir.x, -dir.z);
+                float driftAz = az + uTime * 0.0045;
+                float cWave = sin(driftAz * 3.2 + 0.4) * 0.50
+                            + sin(driftAz * 6.8 - 1.2) * 0.32
+                            + cos(driftAz * 11.5 + 2.1) * 0.18;
+                float cloudTop = 0.20 + 0.065 * cWave;
+                float cloudBot = 0.115 + 0.012 * sin(driftAz * 2.4 + 1.0);
+                float topEdge = 1.0 - smoothstep(cloudTop - 0.012, cloudTop + 0.012, dir.y);
+                float botEdge = smoothstep(cloudBot - 0.008, cloudBot + 0.010, dir.y);
+                float cloudMask = topEdge * botEdge * smoothstep(0.46, 0.32, dir.y);
+
+                float shadeSplit = smoothstep(cloudBot + 0.01, cloudTop - 0.01, dir.y);
+                vec3 cloudLit = vec3(1.0, 0.86, 0.66);
+                vec3 cloudShade = vec3(0.78, 0.53, 0.68);
+                vec3 cloudCol = mix(cloudLit, cloudShade, smoothstep(0.28, 0.58, shadeSplit));
+                col = mix(col, cloudCol, cloudMask * 0.72);
+              }
+            }
 
             // Camera-locked 45-degree screen-space newspaper halftone band in upper sky
             vec2 sc = gl_FragCoord.xy / 6.0;
@@ -206,10 +289,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             float dist = length(fract(rot) - 0.5);
 
             float bandAmt = smoothstep(0.16, 0.85, h);
-            float dotRadius = bandAmt * mix(0.25, 0.34, uNightFactor);
+            float dotRadius = bandAmt * mix(0.22, 0.34, uNightFactor);
             float dotMask = step(dist, dotRadius);
 
-            col = mix(col, uSkyDot, dotMask * mix(0.18, 0.28, uNightFactor));
+            col = mix(col, uSkyDot, dotMask * mix(0.06, 0.28, uNightFactor));
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -373,6 +456,609 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       moonGroup.add(moonDisc);
       scene.add(moonGroup);
 
+      // 3B. DISTANT CEL-SHADED JAPANESE HORIZON VISTA (Mt. Fuji, Hills, 5-Story Pagoda, Torii & Clouds)
+      const distantHorizonGroup = new THREE.Group();
+      distantHorizonGroup.position.set(0, 0, -90.0);
+      scene.add(distantHorizonGroup);
+
+      const distantLayerMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uLightDir: sharedUniforms.uLightDir,
+          uSunBackDir: sharedUniforms.uSunBackDir,
+          uHorizonFogColor: { value: THEMES.day.horizonHazeColor.clone() },
+          uSunsetRimColor: { value: THEMES.day.sunRimColor.clone() },
+          uNightFactor: sharedUniforms.uNightFactor
+        },
+        vertexShader: `
+          attribute vec3 aBaseColor;
+          attribute vec3 aNightColor;
+          attribute vec2 aMeta;
+
+          varying vec3 vWorldNormal;
+          varying vec3 vViewDir;
+          varying vec3 vBaseColor;
+          varying vec3 vNightColor;
+          varying float vHaze;
+          varying float vRimBoost;
+          varying float vWorldY;
+
+          void main() {
+            vBaseColor = aBaseColor;
+            vNightColor = aNightColor;
+            vHaze = aMeta.x;
+            vRimBoost = aMeta.y;
+            vec4 worldPos = modelMatrix * vec4(position, 1.0);
+            vWorldY = worldPos.y;
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            vec4 mvPos = viewMatrix * worldPos;
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uLightDir;
+          uniform vec3 uSunBackDir;
+          uniform vec3 uHorizonFogColor;
+          uniform vec3 uSunsetRimColor;
+          uniform float uNightFactor;
+
+          varying vec3 vWorldNormal;
+          varying vec3 vViewDir;
+          varying vec3 vBaseColor;
+          varying vec3 vNightColor;
+          varying float vHaze;
+          varying float vRimBoost;
+          varying float vWorldY;
+
+          void main() {
+            vec3 N = normalize(vWorldNormal);
+            vec3 V = normalize(vViewDir);
+            vec3 baseCol = mix(vBaseColor, vNightColor, uNightFactor);
+
+            float NdotL = dot(N, uLightDir);
+            float band = smoothstep(-0.08, 0.08, NdotL);
+            vec3 shadeCol = mix(baseCol * vec3(0.76, 0.72, 0.84), baseCol * vec3(1.06, 0.96, 0.90), band);
+
+            // Golden sunset ridge/eave rim light in Day
+            if (uNightFactor < 0.5) {
+              float fresnel = 1.0 - clamp(dot(N, V), 0.0, 1.0);
+              float backRim = smoothstep(0.0, 0.65, N.y * 0.6 + dot(N, uSunBackDir) * 0.4 + 0.25);
+              float rim = smoothstep(0.45, 0.75, fresnel * backRim) * vRimBoost;
+              shadeCol = mix(shadeCol, uSunsetRimColor, clamp(rim * 0.36, 0.0, 0.55));
+            }
+
+            // Atmospheric horizon haze blending low bases smoothly into the sunset mist
+            float lowMist = smoothstep(11.0, -2.5, vWorldY) * 0.52;
+            float totalHaze = clamp(vHaze + lowMist * (1.0 - vHaze * 0.5), 0.0, 0.92);
+            vec3 col = mix(shadeCol, uHorizonFogColor, totalHaze);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        fog: false
+      });
+
+      const distantPieceGeos = [];
+      const _distTmpColorA = new THREE.Color();
+      const _distTmpColorB = new THREE.Color();
+
+      function addDistantPiece(rawGeo, matrix, dayHex, nightHex, haze, rimBoost = 1.0) {
+        const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+        g.applyMatrix4(matrix);
+        g.computeVertexNormals();
+        for (const attrName of Object.keys(g.attributes)) {
+          if (attrName !== 'position' && attrName !== 'normal') {
+            g.deleteAttribute(attrName);
+          }
+        }
+        const count = g.getAttribute('position').count;
+        _distTmpColorA.setHex(dayHex);
+        _distTmpColorB.setHex(nightHex);
+        const dayArr = new Float32Array(count * 3);
+        const nightArr = new Float32Array(count * 3);
+        const metaArr = new Float32Array(count * 2);
+        for (let i = 0; i < count; i++) {
+          const i3 = i * 3;
+          dayArr[i3] = _distTmpColorA.r;
+          dayArr[i3 + 1] = _distTmpColorA.g;
+          dayArr[i3 + 2] = _distTmpColorA.b;
+          nightArr[i3] = _distTmpColorB.r;
+          nightArr[i3 + 1] = _distTmpColorB.g;
+          nightArr[i3 + 2] = _distTmpColorB.b;
+          const i2 = i * 2;
+          metaArr[i2] = haze;
+          metaArr[i2 + 1] = rimBoost;
+        }
+        g.setAttribute('aBaseColor', new THREE.BufferAttribute(dayArr, 3));
+        g.setAttribute('aNightColor', new THREE.BufferAttribute(nightArr, 3));
+        g.setAttribute('aMeta', new THREE.BufferAttribute(metaArr, 2));
+        g.clearGroups();
+        distantPieceGeos.push(g);
+        rawGeo.dispose();
+      }
+
+      const _distMat4 = new THREE.Matrix4();
+      const _distPos = new THREE.Vector3();
+      const _distQuat = new THREE.Quaternion();
+      const _distScale = new THREE.Vector3(1, 1, 1);
+
+      function makeDistMatrix(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+        _distPos.set(x, y, z);
+        _distQuat.setFromEuler(new THREE.Euler(rx, ry, rz));
+        _distScale.set(sx, sy, sz);
+        return _distMat4.compose(_distPos, _distQuat, _distScale);
+      }
+
+      // Helper to build a seamless 360-degree faceted low-poly mountain ridge ring
+      function buildRidgeRingGeo(radius, centerZ, baseY, skirtDepth, segs, heightFn) {
+        const positions = [];
+        const baseR = radius - skirtDepth;
+        for (let i = 0; i < segs; i++) {
+          const a0 = (i / segs) * Math.PI * 2;
+          const a1 = (((i + 1) % segs) / segs) * Math.PI * 2;
+          const am = ((i + 0.5) / segs) * Math.PI * 2;
+
+          const y0 = heightFn(a0);
+          const y1 = heightFn(a1);
+          const ym = Math.max(y0, y1, heightFn(am) + 0.5 * Math.sin(i * 1.9));
+
+          const x0b = baseR * Math.sin(a0), z0b = centerZ - baseR * Math.cos(a0);
+          const x1b = baseR * Math.sin(a1), z1b = centerZ - baseR * Math.cos(a1);
+          const x0t = radius * Math.sin(a0), z0t = centerZ - radius * Math.cos(a0);
+          const x1t = radius * Math.sin(a1), z1t = centerZ - radius * Math.cos(a1);
+          const xmt = radius * Math.sin(am), zmt = centerZ - radius * Math.cos(am);
+
+          // Inward-facing CCW triangles (3 facets per ridge segment)
+          positions.push(
+            x0b, baseY, z0b,
+            x1b, baseY, z1b,
+            xmt, ym, zmt,
+
+            x0b, baseY, z0b,
+            xmt, ym, zmt,
+            x0t, y0, z0t,
+
+            x1b, baseY, z1b,
+            x1t, y1, z1t,
+            xmt, ym, zmt
+          );
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        return geo;
+      }
+
+      // 1. Far Mountain Ridge (360° panoramic ring with scenic valley saddle around a ≈ 0.042 framing sun & moon)
+      const farRidgeGeo = buildRidgeRingGeo(203, 135, -8, 10, 72, (a) => {
+        const delta = Math.atan2(Math.sin(a - 0.042), Math.cos(a - 0.042));
+        const saddle = Math.exp(-Math.pow(delta / 0.12, 2)) * 13.5;
+        const baseH = 22.0 + 5.8 * Math.sin(a * 5.0 + 0.8) + 3.2 * Math.cos(a * 11.0) + 1.8 * Math.sin(a * 3.0 - 0.6);
+        return Math.max(10.0, baseH - saddle);
+      });
+      addDistantPiece(farRidgeGeo, new THREE.Matrix4(), 0x7b567e, 0x161a36, 0.52, 0.9);
+
+      // 2. Iconic Snow-Capped Mt. Fuji (x = -14.5, z = -64, reaching y = 32)
+      const fujiBaseGeo = new THREE.ConeGeometry(42, 34, 18, 5, false);
+      const fujiPos = fujiBaseGeo.getAttribute('position');
+      const fujiBodyPositions = [];
+      const fujiSnowPositions = [];
+      const fujiNonIdx = fujiBaseGeo.toNonIndexed();
+      const fp = fujiNonIdx.getAttribute('position');
+      for (let i = 0; i < fp.count; i += 3) {
+        const ax = fp.getX(i), ay = fp.getY(i), az = fp.getZ(i);
+        const bx = fp.getX(i + 1), by = fp.getY(i + 1), bz = fp.getZ(i + 1);
+        const cx = fp.getX(i + 2), cy = fp.getY(i + 2), cz = fp.getZ(i + 2);
+        // Flatten summit into classic volcanic crater profile (top y = +17 in local space -> world y = 32)
+        const clampSummit = (vx, vy, vz) => {
+          const wy = vy + 15.0; // shift so cone base is at -2, apex at +32
+          const ridge = 1.0 + 0.045 * Math.sin(Math.atan2(vz, vx) * 7.0);
+          if (wy > 29.8) {
+            return [vx * 1.15, 29.8, vz * 1.15];
+          }
+          return [vx * ridge, wy, vz * ridge];
+        };
+        const pA = clampSummit(ax, ay, az);
+        const pB = clampSummit(bx, by, bz);
+        const pC = clampSummit(cx, cy, cz);
+        const avgY = (pA[1] + pB[1] + pC[1]) / 3;
+        const snowThresh = 22.4 + 1.15 * Math.sin(Math.atan2(pA[2], pA[0]) * 5.0);
+        const targetArr = avgY >= snowThresh ? fujiSnowPositions : fujiBodyPositions;
+        targetArr.push(...pA, ...pB, ...pC);
+      }
+      fujiBaseGeo.dispose();
+      fujiNonIdx.dispose();
+
+      const fujiBodyGeo = new THREE.BufferGeometry();
+      fujiBodyGeo.setAttribute('position', new THREE.Float32BufferAttribute(fujiBodyPositions, 3));
+      addDistantPiece(fujiBodyGeo, makeDistMatrix(-14.5, 0, -64), 0x6b4e7c, 0x151934, 0.46, 0.85);
+
+      const fujiSnowGeo = new THREE.BufferGeometry();
+      fujiSnowGeo.setAttribute('position', new THREE.Float32BufferAttribute(fujiSnowPositions, 3));
+      addDistantPiece(fujiSnowGeo, makeDistMatrix(-14.5, 0, -64), 0xffe3d0, 0x737da6, 0.24, 1.25);
+
+      // 3. Mid-Distant Kyoto Foothills (360° panoramic ring at zLocal = -36, dipping slightly near street center)
+      const midRidgeGeo = buildRidgeRingGeo(171, 135, -8, 9, 72, (a) => {
+        const delta = Math.atan2(Math.sin(a - 0.02), Math.cos(a - 0.02));
+        const centerDip = Math.exp(-Math.pow(delta / 0.10, 2)) * 5.5;
+        const h = 13.5 + 3.6 * Math.sin(a * 6.0 - 0.5) + 2.2 * Math.cos(a * 13.0);
+        return Math.max(7.2, h - centerDip);
+      });
+      addDistantPiece(midRidgeGeo, new THREE.Matrix4(), 0x5c3c5a, 0x13162e, 0.34, 1.0);
+
+      // 4. 5-Story Kyoto Pagoda Silhouette (Gojū-no-tō) on left ridge (x = -9.8, y = 9.2, z = -28)
+      const pagX = -9.8, pagY = 9.2, pagZ = -28;
+      for (let tier = 0; tier < 5; tier++) {
+        const ty = pagY + tier * 2.15;
+        const coreW = 2.1 - tier * 0.22;
+        const eaveW = 3.6 - tier * 0.30;
+        addDistantPiece(
+          new THREE.BoxGeometry(coreW, 1.65, coreW),
+          makeDistMatrix(pagX, ty + 0.82, pagZ),
+          0x543452, 0x111329, 0.26, 1.2
+        );
+        addDistantPiece(
+          new THREE.ConeGeometry(eaveW * 0.72, 0.85, 4),
+          makeDistMatrix(pagX, ty + 1.85, pagZ, 0, Math.PI / 4, 0),
+          0x462844, 0x0e1022, 0.24, 1.35
+        );
+      }
+      // Sōrin spire
+      addDistantPiece(
+        new THREE.CylinderGeometry(0.08, 0.16, 3.2, 6),
+        makeDistMatrix(pagX, pagY + 5 * 2.15 + 1.1, pagZ),
+        0x462844, 0x0e1022, 0.22, 1.4
+      );
+
+      // 5. Distant Right-Hillside Japanese Radio/Transmission Pylon + Rooftops + Pines
+      const pylonX = 14.8, pylonY = 8.8, pylonZ = -26;
+      addDistantPiece(
+        new THREE.CylinderGeometry(0.18, 0.85, 11.8, 4),
+        makeDistMatrix(pylonX, pylonY + 5.9, pylonZ, 0, Math.PI / 4, 0),
+        0x52344f, 0x12152b, 0.28, 1.25
+      );
+      [pylonY + 7.2, pylonY + 9.6].forEach((armY, aIdx) => {
+        addDistantPiece(
+          new THREE.BoxGeometry(2.8 - aIdx * 0.7, 0.16, 0.22),
+          makeDistMatrix(pylonX, armY, pylonZ),
+          0x52344f, 0x12152b, 0.28, 1.3
+        );
+      });
+
+      // Small distant gable town rooftops nestled on the right & left foothills
+      [
+        { x: 12.2, y: 8.6, z: -25.5, w: 3.4, h: 2.2 },
+        { x: 16.8, y: 8.9, z: -26.2, w: 3.0, h: 2.0 },
+        { x: 20.4, y: 9.2, z: -27.0, w: 3.6, h: 2.4 },
+        { x: -15.5, y: 9.4, z: -26.5, w: 3.2, h: 2.1 }
+      ].forEach((rt) => {
+        addDistantPiece(
+          new THREE.BoxGeometry(rt.w, rt.h, 2.4),
+          makeDistMatrix(rt.x, rt.y + rt.h * 0.5, rt.z),
+          0x694662, 0x141730, 0.30, 1.0
+        );
+        addDistantPiece(
+          new THREE.ConeGeometry(rt.w * 0.72, 1.2, 4),
+          makeDistMatrix(rt.x, rt.y + rt.h + 0.55, rt.z, 0, Math.PI / 4, 0),
+          0x4c3049, 0x0f1226, 0.28, 1.2
+        );
+      });
+
+      // Minimalist conical pines along the foothill ridges
+      [
+        { x: -13.2, y: 9.6, z: -25, s: 1.15 },
+        { x: -6.4, y: 8.8, z: -25, s: 0.95 },
+        { x: 9.6, y: 8.4, z: -25, s: 0.90 },
+        { x: 18.6, y: 9.4, z: -25, s: 1.20 },
+        { x: -24.8, y: 11.2, z: -25, s: 1.30 }
+      ].forEach((pn) => {
+        addDistantPiece(
+          new THREE.ConeGeometry(1.1 * pn.s, 3.4 * pn.s, 6),
+          makeDistMatrix(pn.x, pn.y + 1.5 * pn.s, pn.z),
+          0x48314c, 0x0e1125, 0.28, 1.05
+        );
+      });
+
+      // 6. Distant Hilltop Shrine Torii Gate Silhouette (x = -21.5, y = 11.5, z = -24)
+      const torX = -21.5, torY = 11.5, torZ = -24;
+      [-1.35, 1.35].forEach((tx) => {
+        addDistantPiece(
+          new THREE.CylinderGeometry(0.18, 0.22, 4.2, 6),
+          makeDistMatrix(torX + tx, torY + 2.1, torZ),
+          0x78394f, 0x17142b, 0.26, 1.3
+        );
+      });
+      addDistantPiece(
+        new THREE.BoxGeometry(4.3, 0.34, 0.36),
+        makeDistMatrix(torX, torY + 4.15, torZ),
+        0x78394f, 0x17142b, 0.25, 1.35
+      );
+      addDistantPiece(
+        new THREE.BoxGeometry(3.4, 0.24, 0.28),
+        makeDistMatrix(torX, torY + 3.25, torZ),
+        0x78394f, 0x17142b, 0.26, 1.25
+      );
+
+      const mergedDistantGeo = mergeGeometries(distantPieceGeos, false);
+      for (let i = 0; i < distantPieceGeos.length; i++) distantPieceGeos[i].dispose();
+      const distantVistaMesh = new THREE.Mesh(mergedDistantGeo, distantLayerMat);
+      distantVistaMesh.renderOrder = 6;
+      distantVistaMesh.matrixAutoUpdate = false;
+      distantVistaMesh.updateMatrix();
+      distantHorizonGroup.add(distantVistaMesh);
+
+      // 7. 3D Sculpted Cel-Shaded Floating Clouds
+      const distantCloudMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uLightDir: sharedUniforms.uLightDir,
+          uNightFactor: sharedUniforms.uNightFactor
+        },
+        vertexShader: `
+          varying vec3 vWorldNormal;
+          void main() {
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uLightDir;
+          uniform float uNightFactor;
+          varying vec3 vWorldNormal;
+
+          void main() {
+            vec3 N = normalize(vWorldNormal);
+            // Sunset clouds are lit warmly from below/horizon and cool lavender on top
+            float bottomWarm = clamp(-N.y * 0.6 + 0.4 + dot(N, uLightDir) * 0.25, 0.0, 1.0);
+            vec3 dayCol;
+            if (bottomWarm > 0.62) {
+              dayCol = vec3(1.0, 0.905, 0.72);
+            } else if (bottomWarm > 0.34) {
+              dayCol = vec3(0.96, 0.64, 0.59);
+            } else {
+              dayCol = vec3(0.56, 0.42, 0.58);
+            }
+            vec3 nightCol = mix(vec3(0.11, 0.13, 0.26), vec3(0.20, 0.23, 0.40), bottomWarm);
+            vec3 col = mix(dayCol, nightCol, uNightFactor);
+            float alpha = mix(0.86, 0.46, uNightFactor);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        fog: false
+      });
+
+      const distantCloudsGroup = new THREE.Group();
+      distantHorizonGroup.add(distantCloudsGroup);
+      const distantClouds = [];
+      const cloudDefs = [
+        { x: -38, y: 27, z: -50, s: 1.25, speed: 0.22 },
+        { x: -10, y: 33, z: -56, s: 1.10, speed: 0.16 },
+        { x: 18, y: 24, z: -44, s: 1.35, speed: 0.26 },
+        { x: 44, y: 31, z: -52, s: 1.15, speed: 0.19 },
+        { x: -54, y: 22, z: -38, s: 0.95, speed: 0.24 },
+        { x: 4, y: 37, z: -58, s: 1.05, speed: 0.14 }
+      ];
+      cloudDefs.forEach((cd, cIdx) => {
+        const lobes = [];
+        for (let l = 0; l < 5; l++) {
+          const lobeGeo = new THREE.DodecahedronGeometry(1.0, 0);
+          const lx = (l - 2) * 1.45;
+          const ly = l === 2 ? 0.55 : (l === 1 || l === 3 ? 0.28 : 0.0);
+          const lz = Math.sin(cIdx * 2.1 + l) * 0.45;
+          const lsx = (l === 2 ? 2.1 : 1.55) * cd.s;
+          const lsy = (l === 2 ? 0.95 : 0.68) * cd.s;
+          const lsz = 1.15 * cd.s;
+          lobeGeo.scale(lsx, lsy, lsz);
+          lobeGeo.translate(lx * cd.s, ly * cd.s, lz * cd.s);
+          const nonIdx = lobeGeo.index ? lobeGeo.toNonIndexed() : lobeGeo.clone();
+          lobeGeo.dispose();
+          lobes.push(nonIdx);
+        }
+        const cloudGeo = mergeGeometries(lobes, false);
+        for (let l = 0; l < lobes.length; l++) lobes[l].dispose();
+        const cloudMesh = new THREE.Mesh(cloudGeo, distantCloudMat);
+        cloudMesh.position.set(cd.x, cd.y, cd.z);
+        cloudMesh.renderOrder = 7;
+        distantCloudsGroup.add(cloudMesh);
+        distantClouds.push({ mesh: cloudMesh, speed: cd.speed });
+      });
+
+      // 3C. PLEASANT SUNSET ATMOSPHERE (Day-only: Light Shafts, Sun Motes & Gliding Swallows)
+      const sunsetBeamGeos = [];
+      const beamPositions = [
+        { x: 0.4, y: 6.8, z: 36.8 },
+        { x: -0.3, y: 6.8, z: 20.6 },
+        { x: 0.2, y: 6.8, z: 5.0 },
+        { x: -0.4, y: 6.8, z: -8.5 },
+        { x: 0.3, y: 6.8, z: -24.5 }
+      ];
+      beamPositions.forEach((bp) => {
+        const bg = new THREE.PlaneGeometry(5.8, 16.5);
+        bg.rotateZ(-0.44);
+        bg.rotateY(0.18);
+        bg.translate(bp.x, bp.y, bp.z);
+        const nonIdx = bg.index ? bg.toNonIndexed() : bg.clone();
+        bg.dispose();
+        sunsetBeamGeos.push(nonIdx);
+      });
+      const mergedBeamGeo = mergeGeometries(sunsetBeamGeos, false);
+      for (let i = 0; i < sunsetBeamGeos.length; i++) sunsetBeamGeos[i].dispose();
+
+      const sunsetBeamsMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: sharedUniforms.uTime
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying float vFogDepth;
+          void main() {
+            vUv = uv;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vFogDepth = -mvPos.z;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          varying vec2 vUv;
+          varying float vFogDepth;
+          void main() {
+            float xSoft = sin(vUv.x * 3.14159265);
+            xSoft = pow(max(xSoft, 0.0), 1.8);
+            float ySoft = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+            float shimmer = 0.88 + 0.12 * sin(uTime * 0.75 + vUv.x * 4.0);
+            float distFade = smoothstep(5.0, 15.0, vFogDepth) * (1.0 - smoothstep(55.0, 95.0, vFogDepth));
+            float alpha = xSoft * ySoft * shimmer * distFade * 0.085;
+            if (alpha < 0.002) discard;
+            gl_FragColor = vec4(1.0, 0.78, 0.48, alpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        fog: false
+      });
+
+      const sunsetBeamsMesh = new THREE.Mesh(mergedBeamGeo, sunsetBeamsMat);
+      sunsetBeamsMesh.renderOrder = 4;
+      sunsetBeamsMesh.visible = !perfTier.reducedMotion;
+      sunsetBeamsMesh.matrixAutoUpdate = false;
+      sunsetBeamsMesh.updateMatrix();
+      scene.add(sunsetBeamsMesh);
+
+      // Floating Golden-Hour Sun Motes (1 THREE.Points draw call, GPU-animated)
+      const SUN_MOTE_COUNT = perfTier.tier === 'low' ? 45 : perfTier.tier === 'medium' ? 75 : 110;
+      const motePos = new Float32Array(SUN_MOTE_COUNT * 3);
+      const motePhase = new Float32Array(SUN_MOTE_COUNT);
+      const moteSize = new Float32Array(SUN_MOTE_COUNT);
+      for (let i = 0; i < SUN_MOTE_COUNT; i++) {
+        const h1 = Math.sin(i * 73.1 + 19.3) * 43758.5453;
+        const r1 = h1 - Math.floor(h1);
+        const h2 = Math.sin(i * 151.7 + 83.9) * 43758.5453;
+        const r2 = h2 - Math.floor(h2);
+        const h3 = Math.sin(i * 293.3 + 41.7) * 43758.5453;
+        const r3 = h3 - Math.floor(h3);
+        motePos[i * 3] = (r1 - 0.5) * 8.4;
+        motePos[i * 3 + 1] = 0.6 + r2 * 6.6;
+        motePos[i * 3 + 2] = 54.0 - r3 * 104.0;
+        motePhase[i] = (r1 + r2) * Math.PI * 2;
+        moteSize[i] = 2.6 + r3 * 3.4;
+      }
+      const sunMotesGeo = new THREE.BufferGeometry();
+      sunMotesGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+      sunMotesGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+      sunMotesGeo.setAttribute('aSize', new THREE.BufferAttribute(moteSize, 1));
+
+      const sunMotesMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: sharedUniforms.uTime
+        },
+        vertexShader: `
+          attribute float aPhase;
+          attribute float aSize;
+          uniform float uTime;
+          varying float vAlpha;
+          void main() {
+            vec3 p = position;
+            p.x += sin(uTime * 0.45 + aPhase) * 0.28;
+            p.y += cos(uTime * 0.35 + aPhase * 1.3) * 0.22;
+            p.z += sin(uTime * 0.25 + aPhase * 0.7) * 0.18;
+            vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+            float dist = -mvPos.z;
+            float distFade = smoothstep(2.0, 9.0, dist) * (1.0 - smoothstep(42.0, 78.0, dist));
+            float twinkle = 0.48 + 0.52 * sin(uTime * 1.4 + aPhase);
+            vAlpha = distFade * twinkle * 0.75;
+            gl_PointSize = aSize * (28.0 / max(dist, 6.0));
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          varying float vAlpha;
+          void main() {
+            float d = length(gl_PointCoord - vec2(0.5));
+            if (d > 0.5) discard;
+            float soft = pow(1.0 - d * 2.0, 1.6);
+            gl_FragColor = vec4(1.0, 0.88, 0.62, soft * vAlpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false
+      });
+      const sunMotesPoints = new THREE.Points(sunMotesGeo, sunMotesMat);
+      sunMotesPoints.renderOrder = 4;
+      scene.add(sunMotesPoints);
+
+      // Distant Gliding Sunset Swallows (1 merged mesh inside distantHorizonGroup, GPU-animated)
+      const BIRD_COUNT = 7;
+      const birdPosArr = [];
+      const birdCenterArr = [];
+      const birdWingArr = [];
+      const birdPhaseArr = [];
+      for (let b = 0; b < BIRD_COUNT; b++) {
+        const bx = -22 + b * 6.8 + Math.sin(b * 2.3) * 2.4;
+        const by = 19.5 + (b % 3) * 3.8 + Math.cos(b * 1.7) * 1.2;
+        const bz = -36 - (b % 4) * 3.2;
+        const bPhase = b * 1.15;
+        const span = 0.85 + (b % 3) * 0.16;
+        // Left wing triangle (tip, root front, root back)
+        const tris = [
+          [-span, 0.0, 0.05, -1.0], [0.0, 0.0, 0.22, 0.0], [0.0, 0.0, -0.14, 0.0],
+          // Right wing triangle
+          [span, 0.0, 0.05, 1.0], [0.0, 0.0, -0.14, 0.0], [0.0, 0.0, 0.22, 0.0]
+        ];
+        for (let v = 0; v < tris.length; v++) {
+          birdPosArr.push(tris[v][0], tris[v][1], tris[v][2]);
+          birdCenterArr.push(bx, by, bz);
+          birdWingArr.push(tris[v][3]);
+          birdPhaseArr.push(bPhase);
+        }
+      }
+      const distantBirdsGeo = new THREE.BufferGeometry();
+      distantBirdsGeo.setAttribute('position', new THREE.Float32BufferAttribute(birdPosArr, 3));
+      distantBirdsGeo.setAttribute('aBirdCenter', new THREE.Float32BufferAttribute(birdCenterArr, 3));
+      distantBirdsGeo.setAttribute('aWingSide', new THREE.Float32BufferAttribute(birdWingArr, 1));
+      distantBirdsGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(birdPhaseArr, 1));
+
+      const distantBirdsMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: sharedUniforms.uTime,
+          uSunsetRimColor: sharedUniforms.uSunRimColor
+        },
+        vertexShader: `
+          attribute vec3 aBirdCenter;
+          attribute float aWingSide;
+          attribute float aPhase;
+          uniform float uTime;
+          varying float vWing;
+          void main() {
+            vWing = abs(aWingSide);
+            vec3 local = position;
+            float flap = sin(uTime * 5.0 + aPhase) * 0.28;
+            local.y += abs(aWingSide) * flap;
+            float glideX = mod(aBirdCenter.x + uTime * 1.15 + 36.0, 72.0) - 36.0;
+            float glideY = aBirdCenter.y + sin(uTime * 0.7 + aPhase) * 0.55;
+            vec3 worldOff = vec3(glideX, glideY, aBirdCenter.z) + local;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(worldOff, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunsetRimColor;
+          varying float vWing;
+          void main() {
+            vec3 col = mix(vec3(0.275, 0.157, 0.243), uSunsetRimColor, vWing * 0.28);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        side: THREE.DoubleSide,
+        fog: false
+      });
+
+      const distantBirdsMesh = new THREE.Mesh(distantBirdsGeo, distantBirdsMat);
+      distantBirdsMesh.renderOrder = 8;
+      distantHorizonGroup.add(distantBirdsMesh);
+
       // 4. CAMERA-LOCKED 45° SCREEN-SPACE HALFTONE GLSL SHADERS
       const halftoneGLSL = `
         float screenHalftone(float pitch, float r) {
@@ -411,6 +1097,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform vec3 uAmbientTint;
         uniform vec3 uShadowTint;
         uniform vec3 uLightDir;
+        uniform vec3 uSunBackDir;
+        uniform vec3 uSunRimColor;
         uniform vec3 uFogColor;
         uniform float uFogDensitySq;
         uniform float uNightFactor;
@@ -419,6 +1107,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform float uDotScale;
 
         varying vec3 vWorldNormal;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
         varying vec2 vUv;
         varying float vFogDepth;
 
@@ -427,45 +1117,63 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, uLightDir);
-          float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
-
           vec3 litBase = uBaseColor * uAmbientTint;
-          float shadowAmt = smoothstep(0.76, 0.16, light);
-          float dotMask = screenHalftone(uDotScale, shadowAmt * 0.50);
+          vec3 col;
 
-          vec3 darkTone = mix(litBase, uShadowTint, mix(0.72, 0.84, uNightFactor));
-          vec3 col = mix(litBase, darkTone, dotMask * 0.78);
-
-          if (light < 0.26) {
-            col = mix(col, uShadowTint, mix(0.36, 0.54, uNightFactor));
+          if (uNightFactor > 0.5) {
+            float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
+            float shadowAmt = smoothstep(0.76, 0.16, light);
+            float dotMask = screenHalftone(uDotScale, shadowAmt * 0.50);
+            vec3 darkTone = mix(litBase, uShadowTint, 0.84);
+            col = mix(litBase, darkTone, dotMask * 0.78);
+            if (light < 0.26) {
+              col = mix(col, uShadowTint, 0.54);
+            }
+          } else {
+            float light = clamp(NdotL * 0.5 + 0.5 + 0.17 * max(N.z, 0.0) + 0.07 * max(N.y, 0.0), 0.0, 1.0);
+            float bandHi = smoothstep(0.59, 0.63, light);
+            float bandMid = smoothstep(0.32, 0.36, light);
+            float shadowDot = screenHalftone(uDotScale, 0.32);
+            vec3 shadowCol = mix(litBase, uShadowTint, 0.54);
+            shadowCol = mix(shadowCol, uInkColor, shadowDot * 0.16);
+            vec3 midCol = mix(litBase, uShadowTint, 0.20);
+            vec3 hiCol = litBase * vec3(1.06, 0.97, 0.86) + vec3(0.055, 0.028, 0.005);
+            col = mix(shadowCol, midCol, bandMid);
+            col = mix(col, hiCol, bandHi);
           }
 
+          float hatchFade = mix(0.72, 1.0, uNightFactor);
           if (uHatchMode > 0.5 && uHatchMode < 1.5) {
             float vLine = abs(fract(vUv.x * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40);
+            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40 * hatchFade);
           } else if (uHatchMode >= 1.5 && uHatchMode < 2.5) {
             float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48);
+            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48 * hatchFade);
           } else if (uHatchMode >= 2.5 && uHatchMode < 3.5) {
             // Bamboo sudare / fine horizontal reed weave
             float sLine = abs(fract(vUv.y * uHatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52);
+            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52 * hatchFade);
           } else if (uHatchMode >= 3.5) {
             // Kyoto stone block / mortar courses
             float row = floor(vUv.y * uHatchScale);
             float hLine = abs(fract(vUv.y * uHatchScale) - 0.5);
             float vLine = abs(fract(vUv.x * (uHatchScale * 0.48) + mod(row, 2.0) * 0.5) - 0.5);
             float mortar = max(smoothstep(0.07, 0.025, hLine), smoothstep(0.055, 0.02, vLine));
-            col = mix(col, uInkColor, mortar * 0.34);
+            col = mix(col, uInkColor, mortar * 0.34 * hatchFade);
           }
 
-          // Warm golden sunlit bounce in Day / warm lantern rim in Night
+          // Crisp golden sunset rim in Day / warm lantern rim in Night
           if (uNightFactor > 0.5) {
             float upRim = smoothstep(0.35, 0.95, N.y);
             col += vec3(0.09, 0.08, 0.14) * upRim * uNightFactor;
           } else {
-            float warmRim = smoothstep(0.35, 0.95, NdotL);
-            col += vec3(0.04, 0.024, 0.008) * warmRim;
+            float ndotv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
+            float fresnel = 1.0 - ndotv;
+            float sunSide = smoothstep(-0.15, 0.65, NdotL)
+                          + smoothstep(0.35, 0.95, N.y) * 0.45
+                          + smoothstep(0.15, 0.85, dot(N, uSunBackDir)) * 0.35;
+            float rimStep = smoothstep(0.46, 0.56, fresnel * clamp(sunSide, 0.0, 1.2));
+            col = mix(col, uSunRimColor, rimStep * 0.34);
           }
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
@@ -479,6 +1187,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         attribute vec3 aHatchParams;
 
         varying vec3 vWorldNormal;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
         varying vec2 vUv;
         varying float vFogDepth;
         varying vec3 vBaseColor;
@@ -491,6 +1201,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           vec4 worldPos = modelMatrix * vec4(position, 1.0);
           vWorldNormal = normalize(mat3(modelMatrix) * normal);
           vec4 mvPos = viewMatrix * worldPos;
+          vViewNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
           vFogDepth = -mvPos.z;
           gl_Position = projectionMatrix * mvPos;
         }
@@ -501,11 +1213,15 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform vec3 uAmbientTint;
         uniform vec3 uShadowTint;
         uniform vec3 uLightDir;
+        uniform vec3 uSunBackDir;
+        uniform vec3 uSunRimColor;
         uniform vec3 uFogColor;
         uniform float uFogDensitySq;
         uniform float uNightFactor;
 
         varying vec3 vWorldNormal;
+        varying vec3 vViewNormal;
+        varying vec3 vViewDir;
         varying vec2 vUv;
         varying float vFogDepth;
         varying vec3 vBaseColor;
@@ -516,44 +1232,62 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         void main() {
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, uLightDir);
-          float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
-
           vec3 litBase = vBaseColor * uAmbientTint;
-          float shadowAmt = smoothstep(0.76, 0.16, light);
-          float dotMask = screenHalftone(vHatchParams.z, shadowAmt * 0.50);
+          vec3 col;
 
-          vec3 darkTone = mix(litBase, uShadowTint, mix(0.72, 0.84, uNightFactor));
-          vec3 col = mix(litBase, darkTone, dotMask * 0.78);
-
-          if (light < 0.26) {
-            col = mix(col, uShadowTint, mix(0.36, 0.54, uNightFactor));
+          if (uNightFactor > 0.5) {
+            float light = clamp(NdotL * 0.52 + 0.54, 0.0, 1.0);
+            float shadowAmt = smoothstep(0.76, 0.16, light);
+            float dotMask = screenHalftone(vHatchParams.z, shadowAmt * 0.50);
+            vec3 darkTone = mix(litBase, uShadowTint, 0.84);
+            col = mix(litBase, darkTone, dotMask * 0.78);
+            if (light < 0.26) {
+              col = mix(col, uShadowTint, 0.54);
+            }
+          } else {
+            float light = clamp(NdotL * 0.5 + 0.5 + 0.17 * max(N.z, 0.0) + 0.07 * max(N.y, 0.0), 0.0, 1.0);
+            float bandHi = smoothstep(0.59, 0.63, light);
+            float bandMid = smoothstep(0.32, 0.36, light);
+            float shadowDot = screenHalftone(vHatchParams.z, 0.32);
+            vec3 shadowCol = mix(litBase, uShadowTint, 0.54);
+            shadowCol = mix(shadowCol, uInkColor, shadowDot * 0.16);
+            vec3 midCol = mix(litBase, uShadowTint, 0.20);
+            vec3 hiCol = litBase * vec3(1.06, 0.97, 0.86) + vec3(0.055, 0.028, 0.005);
+            col = mix(shadowCol, midCol, bandMid);
+            col = mix(col, hiCol, bandHi);
           }
 
+          float hatchFade = mix(0.72, 1.0, uNightFactor);
           float hatchMode = vHatchParams.x;
           float hatchScale = vHatchParams.y;
           if (hatchMode > 0.5 && hatchMode < 1.5) {
             float vLine = abs(fract(vUv.x * hatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40);
+            col = mix(col, uInkColor, smoothstep(0.08, 0.03, vLine) * 0.40 * hatchFade);
           } else if (hatchMode >= 1.5 && hatchMode < 2.5) {
             float hLine = abs(fract(vUv.y * hatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48);
+            col = mix(col, uInkColor, smoothstep(0.09, 0.035, hLine) * 0.48 * hatchFade);
           } else if (hatchMode >= 2.5 && hatchMode < 3.5) {
             float sLine = abs(fract(vUv.y * hatchScale) - 0.5);
-            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52);
+            col = mix(col, uInkColor, smoothstep(0.14, 0.045, sLine) * 0.52 * hatchFade);
           } else if (hatchMode >= 3.5) {
             float row = floor(vUv.y * hatchScale);
             float hLine = abs(fract(vUv.y * hatchScale) - 0.5);
             float vLine = abs(fract(vUv.x * (hatchScale * 0.48) + mod(row, 2.0) * 0.5) - 0.5);
             float mortar = max(smoothstep(0.07, 0.025, hLine), smoothstep(0.055, 0.02, vLine));
-            col = mix(col, uInkColor, mortar * 0.34);
+            col = mix(col, uInkColor, mortar * 0.34 * hatchFade);
           }
 
           if (uNightFactor > 0.5) {
             float upRim = smoothstep(0.35, 0.95, N.y);
             col += vec3(0.09, 0.08, 0.14) * upRim * uNightFactor;
           } else {
-            float warmRim = smoothstep(0.35, 0.95, NdotL);
-            col += vec3(0.04, 0.024, 0.008) * warmRim;
+            float ndotv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
+            float fresnel = 1.0 - ndotv;
+            float sunSide = smoothstep(-0.15, 0.65, NdotL)
+                          + smoothstep(0.35, 0.95, N.y) * 0.45
+                          + smoothstep(0.15, 0.85, dot(N, uSunBackDir)) * 0.35;
+            float rimStep = smoothstep(0.46, 0.56, fresnel * clamp(sunSide, 0.0, 1.2));
+            col = mix(col, uSunRimColor, rimStep * 0.34);
           }
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
@@ -579,10 +1313,12 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
       `;
 
-      // Warm cozy Japanese lane shader (subtle stone-paver / fine newsprint grain + gutter edges)
+      // Warm cozy Japanese lane shader (subtle stone-paver / dusk sunset reflection + gutter edges)
       const roadFrag = `
         uniform vec3 uRoadBase;
         uniform vec3 uInkColor;
+        uniform vec3 uShadowTint;
+        uniform vec3 uSunRimColor;
         uniform vec3 uFogColor;
         uniform float uFogDensitySq;
         uniform float uNightFactor;
@@ -603,12 +1339,18 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           float joint = max(smoothstep(0.045, 0.012, paverH) * 0.12, smoothstep(0.038, 0.010, paverV) * 0.06);
           float distFade = 1.0 - smoothstep(14.0, 48.0, vFogDepth);
 
-          vec3 shadeCol = mix(uRoadBase, uInkColor, 0.24);
-          vec3 col = mix(uRoadBase, shadeCol, microDot * 0.15 + edgeShade * 0.14 + joint * distFade);
-
-          // Warm golden ambient sheen along road center in day
-          float centerWarm = (1.0 - abs(vUv.x - 0.5) * 2.0);
-          col += vec3(0.032, 0.020, 0.006) * centerWarm * (1.0 - uNightFactor);
+          vec3 col;
+          if (uNightFactor > 0.5) {
+            vec3 shadeCol = mix(uRoadBase, uInkColor, 0.24);
+            col = mix(uRoadBase, shadeCol, microDot * 0.15 + edgeShade * 0.14 + joint * distFade);
+          } else {
+            vec3 shadeCol = mix(uRoadBase, uShadowTint, 0.34);
+            col = mix(uRoadBase, shadeCol, microDot * 0.08 + edgeShade * 0.22 + joint * distFade * 0.85);
+            // Warm golden sunset sky-reflection sheen down the center lane toward the horizon
+            float centerWarm = smoothstep(0.0, 1.0, 1.0 - abs(vUv.x - 0.5) * 2.0);
+            float horizonSheen = smoothstep(4.0, 65.0, vFogDepth);
+            col = mix(col, uSunRimColor, centerWarm * (0.08 + 0.14 * horizonSheen));
+          }
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -616,13 +1358,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         }
       `;
 
-      // Glossy manga halftone car shader (for the Toyota Corolla AE86 & vehicles!)
+      // Glossy manga/cel-shaded car shader (for the Toyota Corolla AE86 & vehicles!)
       const vehicleFrag = `
         uniform vec3 uBaseColor;
         uniform vec3 uInkColor;
         uniform vec3 uAmbientTint;
         uniform vec3 uShadowTint;
         uniform vec3 uLightDir;
+        uniform vec3 uSunRimColor;
         uniform vec3 uFogColor;
         uniform float uFogDensitySq;
         uniform float uNightFactor;
@@ -649,16 +1392,29 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, uLightDir);
-          float light = clamp(NdotL * 0.54 + 0.52, 0.0, 1.0);
-
           vec3 litBase = uBaseColor * mix(uAmbientTint, vec3(0.68, 0.72, 0.88), uNightFactor * 0.45);
-          float shadowAmt = smoothstep(0.70, 0.15, light);
-          float dotMask = screenHalftone(uDotScale, shadowAmt * 0.52);
-          vec3 darkTone = mix(litBase, uShadowTint, mix(0.66, 0.82, uNightFactor));
-          vec3 col = mix(litBase, darkTone, dotMask * 0.82);
+          vec3 col;
 
-          if (light < 0.25) {
-            col = mix(col, uShadowTint, mix(0.32, 0.48, uNightFactor));
+          if (uNightFactor > 0.5) {
+            float light = clamp(NdotL * 0.54 + 0.52, 0.0, 1.0);
+            float shadowAmt = smoothstep(0.70, 0.15, light);
+            float dotMask = screenHalftone(uDotScale, shadowAmt * 0.52);
+            vec3 darkTone = mix(litBase, uShadowTint, 0.82);
+            col = mix(litBase, darkTone, dotMask * 0.82);
+            if (light < 0.25) {
+              col = mix(col, uShadowTint, 0.48);
+            }
+          } else {
+            float light = clamp(NdotL * 0.52 + 0.50 + 0.14 * max(N.z, 0.0), 0.0, 1.0);
+            float bandHi = smoothstep(0.58, 0.62, light);
+            float bandMid = smoothstep(0.30, 0.34, light);
+            float shadowDot = screenHalftone(uDotScale, 0.30);
+            vec3 shadowCol = mix(litBase, uShadowTint, 0.52);
+            shadowCol = mix(shadowCol, uInkColor, shadowDot * 0.14);
+            vec3 midCol = mix(litBase, uShadowTint, 0.18);
+            vec3 hiCol = litBase * vec3(1.06, 0.98, 0.88) + vec3(0.04, 0.02, 0.005);
+            col = mix(shadowCol, midCol, bandMid);
+            col = mix(col, hiCol, bandHi);
           }
 
           // Crisp anime/manga cel specular highlight streak on painted body & glass
@@ -667,13 +1423,19 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           vec3 H = normalize(uLightDir + Vd);
           float spec = pow(max(dot(N, H), 0.0), 22.0);
           float specStep = smoothstep(0.42, 0.50, spec) * uSpecStrength;
-          vec3 specCol = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.88, 0.68), uNightFactor);
-          col = mix(col, specCol, specStep * 0.55);
+          vec3 specCol = mix(vec3(1.0, 0.91, 0.72), vec3(1.0, 0.88, 0.68), uNightFactor);
+          col = mix(col, specCol, specStep * 0.58);
 
-          // Crisp comic ink silhouette rim
+          // Warm sunset top/sun rim in Day + crisp comic ink silhouette rim
           float ndotv = clamp(dot(Vn, Vd), 0.0, 1.0);
-          float rim = 1.0 - smoothstep(0.16, 0.28, ndotv);
-          col = mix(col, uInkColor, rim * mix(0.55, 0.35, uNightFactor));
+          if (uNightFactor < 0.5) {
+            float fresnel = 1.0 - ndotv;
+            float sunSide = smoothstep(0.0, 0.75, NdotL) + smoothstep(0.35, 0.95, N.y) * 0.5;
+            float warmRim = smoothstep(0.44, 0.56, fresnel * clamp(sunSide, 0.0, 1.1));
+            col = mix(col, uSunRimColor, warmRim * 0.38);
+          }
+          float rim = 1.0 - smoothstep(0.15, 0.27, ndotv);
+          col = mix(col, uInkColor, rim * mix(0.58, 0.35, uNightFactor));
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -687,6 +1449,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniform vec3 uShadowColor;
         uniform vec3 uInkColor;
         uniform vec3 uLightDir;
+        uniform vec3 uSunRimColor;
         uniform vec3 uFogColor;
         uniform float uFogDensitySq;
         uniform float uNightFactor;
@@ -702,19 +1465,30 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           vec3 N = normalize(vWorldNormal);
           float NdotL = dot(N, uLightDir);
           // Gentle sunlit translucency lift so undersides of overhead sakura canopies glow warmly instead of muddying
-          float backGlow = (1.0 - uNightFactor) * 0.12 * clamp(-N.y * 0.55 + 0.45, 0.0, 1.0);
+          float backGlow = (1.0 - uNightFactor) * 0.14 * clamp(-N.y * 0.55 + 0.45, 0.0, 1.0);
           float light = clamp(NdotL * 0.52 + 0.52 + backGlow, 0.0, 1.0);
 
           vec3 col;
-          if (light > 0.64) {
-            col = uHighlightColor;
-          } else if (light > 0.36) {
-            float midDot = screenHalftone(5.0, 0.24);
-            col = mix(uMidColor, uShadowColor, midDot * 0.42);
+          if (uNightFactor > 0.5) {
+            if (light > 0.64) {
+              col = uHighlightColor;
+            } else if (light > 0.36) {
+              float midDot = screenHalftone(5.0, 0.24);
+              col = mix(uMidColor, uShadowColor, midDot * 0.42);
+            } else {
+              float shDot = screenHalftone(5.0, 0.36);
+              vec3 darkRose = mix(uShadowColor, uInkColor, 0.42);
+              col = mix(uShadowColor, darkRose, shDot * 0.70);
+            }
           } else {
-            float shDot = screenHalftone(5.0, 0.36);
-            vec3 darkRose = mix(uShadowColor, uInkColor, mix(0.24, 0.42, uNightFactor));
-            col = mix(uShadowColor, darkRose, shDot * 0.70);
+            float bandHi = smoothstep(0.60, 0.64, light);
+            float bandMid = smoothstep(0.33, 0.37, light);
+            float midDot = screenHalftone(5.2, 0.20);
+            float shDot = screenHalftone(5.2, 0.30);
+            vec3 shTone = mix(uShadowColor, mix(uShadowColor, uInkColor, 0.22), shDot * 0.22);
+            vec3 midTone = mix(uMidColor, uShadowColor, midDot * 0.14);
+            col = mix(shTone, midTone, bandMid);
+            col = mix(col, uHighlightColor, bandHi);
           }
 
           float ndotv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
@@ -722,7 +1496,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           if (uNightFactor > 0.5) {
             col = mix(col, vec3(0.98, 0.84, 0.94), rim * 0.30);
           } else {
-            col = mix(col, uInkColor, rim * 0.40);
+            float sunRimMask = smoothstep(0.10, 0.75, NdotL + 0.25 * max(N.y, 0.0));
+            float warmRim = (1.0 - smoothstep(0.24, 0.42, ndotv)) * sunRimMask;
+            col = mix(col, uSunRimColor, warmRim * 0.55);
+            col = mix(col, uInkColor, rim * (1.0 - sunRimMask * 0.7) * 0.24);
           }
 
           float fogFactor = 1.0 - exp(-uFogDensitySq * vFogDepth * vFogDepth);
@@ -897,6 +1674,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uAmbientTint: sharedUniforms.uAmbientTint,
         uShadowTint: sharedUniforms.uShadowTint,
         uLightDir: sharedUniforms.uLightDir,
+        uSunBackDir: sharedUniforms.uSunBackDir,
+        uSunRimColor: sharedUniforms.uSunRimColor,
         uFogColor: sharedUniforms.uFogColor,
         uFogDensitySq: sharedUniforms.uFogDensitySq,
         uNightFactor: sharedUniforms.uNightFactor
@@ -922,6 +1701,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uAmbientTint: sharedUniforms.uAmbientTint,
             uShadowTint: sharedUniforms.uShadowTint,
             uLightDir: sharedUniforms.uLightDir,
+            uSunBackDir: sharedUniforms.uSunBackDir,
+            uSunRimColor: sharedUniforms.uSunRimColor,
             uFogColor: sharedUniforms.uFogColor,
             uFogDensitySq: sharedUniforms.uFogDensitySq,
             uNightFactor: sharedUniforms.uNightFactor,
@@ -1008,6 +1789,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uAmbientTint: sharedUniforms.uAmbientTint,
             uShadowTint: sharedUniforms.uShadowTint,
             uLightDir: sharedUniforms.uLightDir,
+            uSunRimColor: sharedUniforms.uSunRimColor,
             uFogColor: sharedUniforms.uFogColor,
             uFogDensitySq: sharedUniforms.uFogDensitySq,
             uNightFactor: sharedUniforms.uNightFactor,
@@ -1083,8 +1865,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       const matVanTaillight = new THREE.MeshBasicMaterial({ color: 0xc94d42 });
 
       // Deduplicated shared lantern & street lamp materials
-      const matLanternCream = new THREE.MeshBasicMaterial({ color: 0xf6e6c8 });
-      const matLanternRed = new THREE.MeshBasicMaterial({ color: 0xc95a4c });
+      const matLanternCream = new THREE.MeshBasicMaterial({ color: 0xfce6c4 });
+      const matLanternRed = new THREE.MeshBasicMaterial({ color: 0xd96454 });
       const matLanternYellow = new THREE.MeshBasicMaterial({ color: 0xf7d265 });
       const matLanternOrange = new THREE.MeshBasicMaterial({ color: 0xef8242 });
       const matLampLens = new THREE.MeshBasicMaterial({ color: THEMES.day.lampLensOffHex });
@@ -1097,6 +1879,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             uShadowColor: { value: shCol.clone() },
             uInkColor: sharedUniforms.uInkColor,
             uLightDir: sharedUniforms.uLightDir,
+            uSunRimColor: sharedUniforms.uSunRimColor,
             uFogColor: sharedUniforms.uFogColor,
             uFogDensitySq: sharedUniforms.uFogDensitySq,
             uNightFactor: sharedUniforms.uNightFactor
@@ -1128,6 +1911,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         uniforms: {
           uRoadBase: { value: THEMES.day.roadBase.clone() },
           uInkColor: sharedUniforms.uInkColor,
+          uShadowTint: sharedUniforms.uShadowTint,
+          uSunRimColor: sharedUniforms.uSunRimColor,
           uFogColor: sharedUniforms.uFogColor,
           uFogDensitySq: sharedUniforms.uFogDensitySq,
           uNightFactor: sharedUniforms.uNightFactor
@@ -1202,9 +1987,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       scene.add(world);
 
       // 5. COZY JAPANESE STONE-EDGED STREET, SIDEWALKS, DRAINS & CROSSING BREAK
-      const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(200, 220), matPaperGround);
+      const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), matPaperGround);
       baseGround.rotation.x = -Math.PI / 2;
-      baseGround.position.set(0, -0.02, 0);
+      baseGround.position.set(0, -0.02, -15);
       world.add(baseGround);
 
       // Narrower, warmer cozy lane (7.2m wide)
@@ -1283,21 +2068,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const ctx = c.getContext('2d');
 
         if (mode === 'riso') {
-          const grad = ctx.createLinearGradient(0, 0, 128, 128);
-          grad.addColorStop(0, '#9ba2ab');
-          grad.addColorStop(1, '#717887');
+          const grad = ctx.createLinearGradient(0, 0, 0, 128);
+          grad.addColorStop(0, '#706896');
+          grad.addColorStop(0.52, '#c98188');
+          grad.addColorStop(1, '#f5b887');
           ctx.fillStyle = grad;
           ctx.fillRect(0, 0, 128, 128);
 
-          // Warm cream diagonal skylight reflection
-          ctx.strokeStyle = 'rgba(255, 245, 224, 0.68)';
+          // Warm sunset cream-gold diagonal skylight reflection
+          ctx.strokeStyle = 'rgba(255, 242, 214, 0.72)';
           ctx.lineWidth = 10;
           ctx.beginPath();
           ctx.moveTo(14, 96); ctx.lineTo(96, 14);
           ctx.moveTo(46, 118); ctx.lineTo(118, 46);
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(44, 34, 29, 0.30)';
+          ctx.strokeStyle = 'rgba(45, 31, 43, 0.28)';
           ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.moveTo(22, 108); ctx.lineTo(108, 22);
@@ -1305,8 +2091,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         } else if (mode === 'shojiDay') {
           // Warm glowing paper shoji screen behind kōshi wood lattice
           const grad = ctx.createLinearGradient(0, 0, 0, 128);
-          grad.addColorStop(0, '#fbf1dc');
-          grad.addColorStop(1, '#ebd7b5');
+          grad.addColorStop(0, '#fde8cc');
+          grad.addColorStop(1, '#eac09a');
           ctx.fillStyle = grad;
           ctx.fillRect(0, 0, 128, 128);
           ctx.strokeStyle = 'rgba(84, 58, 42, 0.55)';
@@ -1805,17 +2591,18 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           ctx.fillStyle = 'rgba(235, 148, 160, 0.50)';
           ctx.fillRect(216, 90, 52, 28);
         } else {
-          const g = ctx.createLinearGradient(0, 0, w, h);
-          g.addColorStop(0, '#97a1ab');
-          g.addColorStop(1, '#737d8c');
+          const g = ctx.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, '#706896');
+          g.addColorStop(0.55, '#c98188');
+          g.addColorStop(1, '#f5b887');
           ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
 
-          ctx.fillStyle = 'rgba(44, 34, 29, 0.14)';
+          ctx.fillStyle = 'rgba(45, 31, 43, 0.14)';
           ctx.fillRect(36, 128, w - 72, 14);
           ctx.fillRect(36, 180, w - 72, 14);
 
-          ctx.strokeStyle = 'rgba(255, 245, 224, 0.58)';
+          ctx.strokeStyle = 'rgba(255, 242, 214, 0.65)';
           ctx.lineWidth = 14;
           ctx.beginPath();
           ctx.moveTo(40, 220); ctx.lineTo(200, 30);
@@ -1823,16 +2610,23 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           ctx.moveTo(310, 215); ctx.lineTo(445, 50);
           ctx.stroke();
         }
-        ctx.strokeStyle = '#2c221d';
+        ctx.strokeStyle = '#2d1f2b';
         ctx.lineWidth = 6;
         ctx.strokeRect(3, 3, w - 6, h - 6);
       }
 
       function drawCombiniDoor(ctx, w, h, isNight) {
-        ctx.fillStyle = isNight ? '#fff0cf' : '#85909c';
-        ctx.fillRect(0, 0, w, h);
-        if (!isNight) {
-          ctx.strokeStyle = 'rgba(255, 246, 226, 0.52)';
+        if (isNight) {
+          ctx.fillStyle = '#fff0cf';
+          ctx.fillRect(0, 0, w, h);
+        } else {
+          const dg = ctx.createLinearGradient(0, 0, 0, h);
+          dg.addColorStop(0, '#706896');
+          dg.addColorStop(0.55, '#c98188');
+          dg.addColorStop(1, '#f5b887');
+          ctx.fillStyle = dg;
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = 'rgba(255, 242, 214, 0.58)';
           ctx.lineWidth = 10;
           ctx.beginPath();
           ctx.moveTo(28, 210); ctx.lineTo(148, 40);
@@ -2717,6 +3511,22 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           signKanji: '茶屋'
         });
 
+        // Static mid-ground flanking rooftop silhouettes behind the destination plaza
+        [
+          { x: -16.5, z: -68.5, w: 6.4, h: 4.4, d: 5.2, wall: matPlasterWarm, roof: matRoof },
+          { x: -20.8, z: -73.0, w: 5.8, h: 3.6, d: 4.8, wall: matPlasterWarm, roof: matTerracottaRoof },
+          { x: 16.0, z: -69.0, w: 6.2, h: 4.2, d: 5.0, wall: matPlasterWarm, roof: matTerracottaRoof },
+          { x: 20.6, z: -74.0, w: 5.6, h: 3.8, d: 4.6, wall: matPlasterWarm, roof: matRoof }
+        ].forEach((bg) => {
+          const wallMesh = addEdges(new THREE.Mesh(new THREE.BoxGeometry(bg.w, bg.h, bg.d), bg.wall));
+          wallMesh.position.set(bg.x, bg.h * 0.5, bg.z);
+          world.add(wallMesh);
+          const roofMesh = addEdges(new THREE.Mesh(new THREE.ConeGeometry(bg.w * 0.72, 1.75, 4), bg.roof));
+          roofMesh.rotation.y = Math.PI / 4;
+          roofMesh.position.set(bg.x, bg.h + 0.85, bg.z);
+          world.add(roofMesh);
+        });
+
         // Warm festive hanging chōchin lantern string anchored cleanly between two dark-timber plaza poles
         const lanternPoleX = 4.58;
         const lanternPoleZ = -45.5;
@@ -2808,14 +3618,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
               if (tex.a < 0.08) discard;
 
               float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-              vec3 desaturated = mix(vec3(luma), tex.rgb, mix(0.54, 0.80, uNightFactor));
-              vec3 litCol = desaturated * mix(vec3(1.0), uAmbientTint, mix(0.45, 0.84, uNightFactor));
+              vec3 desaturated = mix(vec3(luma), tex.rgb, mix(0.72, 0.80, uNightFactor));
+              vec3 litCol = desaturated * mix(vec3(1.0), uAmbientTint, mix(0.55, 0.84, uNightFactor));
 
-              float shadeAmt = smoothstep(0.80, 0.22, luma) * mix(0.60, 0.90, uNightFactor);
+              float shadeAmt = smoothstep(0.80, 0.22, luma) * mix(0.45, 0.90, uNightFactor);
               float dotMask = screenHalftone(4.8, shadeAmt * 0.48);
 
-              vec3 shadowTone = mix(litCol, uShadowTint, mix(0.44, 0.72, uNightFactor));
-              vec3 col = mix(litCol, shadowTone, dotMask * 0.78);
+              vec3 shadowTone = mix(litCol, uShadowTint, mix(0.36, 0.72, uNightFactor));
+              vec3 col = mix(litCol, shadowTone, dotMask * mix(0.38, 0.78, uNightFactor));
 
               if (luma < 0.18) {
                 col = mix(col, uInkColor, 0.46);
@@ -2829,6 +3639,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
                 col += vec3(0.16, 0.11, 0.08) * bottomBounce * uNightFactor * pulse;
                 col += vec3(0.10, 0.18, 0.24) * sideRim * uNightFactor;
                 col += vec3(0.14, 0.08, 0.18) * topRim * uNightFactor;
+              } else {
+                float warmHourRim = smoothstep(0.55, 0.96, vUv.y) * 0.10 + smoothstep(0.25, 0.48, abs(vUv.x - 0.5)) * 0.06;
+                col += vec3(1.0, 0.80, 0.52) * warmHourRim;
               }
 
               float finalAlpha = tex.a;
@@ -3610,12 +4423,15 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       // 8. UTILITY POLES (DENCHU), STREET LAMPS & SAGGING INK POWER LINES (Photos 2 & 3!)
       const poleCoords = [];
-      const poleZList = [51.5, 36.2, 21.0, 6.0, -9.5, -20.2, -31.0, -42.5];
+      const poleZList = UTILITY_POLE_CONFIG.poleZList;
 
       poleZList.forEach((z, idx) => {
         const side = idx % 2 === 0 ? 1 : -1;
-        const x = side * 4.02;
-        const h = 8.9;
+        const x = side * UTILITY_POLE_CONFIG.xOffset;
+        const h = UTILITY_POLE_CONFIG.height;
+        const upperArmY = h - UTILITY_POLE_CONFIG.upperArmOffset;
+        const lowerArmY = h - UTILITY_POLE_CONFIG.lowerArmOffset;
+        const transformerY = h - UTILITY_POLE_CONFIG.transformerOffset;
 
         const poleGroup = new THREE.Group();
         poleGroup.position.set(x, 0, z);
@@ -3629,7 +4445,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           new THREE.Vector3(x + 0.30, 2.0, z + 0.30)
         ));
 
-        [h - 0.68, h - 1.42].forEach((cy) => {
+        [upperArmY, lowerArmY].forEach((cy) => {
           const arm = addEdges(new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.08, 0.08), matDarkWood));
           arm.position.set(0, cy, 0);
           poleGroup.add(arm);
@@ -3642,7 +4458,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         });
 
         const trans = addEdges(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.70, 8), matPole), 30);
-        trans.position.set(-side * 0.32, h - 2.30, 0.12);
+        trans.position.set(-side * 0.32, transformerY, 0.12);
         poleGroup.add(trans);
 
         const inDir = -side;
@@ -3688,23 +4504,26 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         poleGroup.add(poolMesh);
 
         world.add(poleGroup);
-        poleCoords.push(new THREE.Vector3(x, h - 0.68, z));
+        poleCoords.push(new THREE.Vector3(x, upperArmY, z));
       });
 
-      function addCable(p1, p2, sag = 0.72) {
+      function addCable(p1, p2, sag = 0.56) {
         const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
         mid.y -= sag;
         const curve = new THREE.QuadraticBezierCurve3(p1, mid, p2);
         world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.017, 5, false), solidInkMat));
       }
 
+      const lowerArmDrop = UTILITY_POLE_CONFIG.lowerArmOffset - UTILITY_POLE_CONFIG.upperArmOffset;
       for (let i = 0; i < poleCoords.length - 1; i++) {
         const a = poleCoords[i];
         const b = poleCoords[i + 1];
-        addCable(a.clone().add(new THREE.Vector3(-0.56, 0, 0)), b.clone().add(new THREE.Vector3(-0.56, 0, 0)), 0.74);
-        addCable(a.clone().add(new THREE.Vector3(0.56, 0, 0)), b.clone().add(new THREE.Vector3(0.56, 0, 0)), 0.86);
-        addCable(a.clone().add(new THREE.Vector3(0, -0.74, 0)), b.clone().add(new THREE.Vector3(0, -0.74, 0)), 0.64);
+        addCable(a.clone().add(new THREE.Vector3(-0.56, 0, 0)), b.clone().add(new THREE.Vector3(-0.56, 0, 0)), UTILITY_POLE_CONFIG.cableSags.left);
+        addCable(a.clone().add(new THREE.Vector3(0.56, 0, 0)), b.clone().add(new THREE.Vector3(0.56, 0, 0)), UTILITY_POLE_CONFIG.cableSags.right);
+        addCable(a.clone().add(new THREE.Vector3(0, -lowerArmDrop, 0)), b.clone().add(new THREE.Vector3(0, -lowerArmDrop, 0)), UTILITY_POLE_CONFIG.cableSags.lower);
       }
+
+      const { hazards: overheadHazards } = buildOverheadHazards(UTILITY_POLE_CONFIG);
 
       // 9. LUSH SCULPTED LOW-POLY SAKURA TREES (6 Unique Botanical Archetypes)
       // Combines organically sculpted low-poly Dodecahedron + Icosahedron blossom puffs
@@ -3891,8 +4710,24 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (withEdges) {
           mesh.add(new THREE.LineSegments(sakuraCloudEdgeGeos[idx], sakuraEdgeMat));
         }
-        mesh.position.copy(pos);
-        mesh.scale.set(sx, sy, sz);
+        const cleared = resolvePuffClearance(
+          {
+            x: tree.position.x + pos.x,
+            y: tree.position.y + pos.y,
+            z: tree.position.z + pos.z,
+          },
+          sx,
+          sy,
+          sz,
+          overheadHazards,
+          0.25
+        );
+        mesh.position.set(
+          cleared.x - tree.position.x,
+          cleared.y - tree.position.y,
+          cleared.z - tree.position.z
+        );
+        mesh.scale.set(cleared.sx, cleared.sy, cleared.sz);
         mesh.rotation.set(rx, ry, rz);
         tree.add(mesh);
         return mesh;
@@ -4385,10 +5220,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         const crotch = trunkCurve.getPoint(0.92);
 
         const limbs = [
-          { x: inX * (reach * 0.82), y: 6.85 + lift, z: 1.65, r: 1.04 },
-          { x: inX * (reach * 0.98), y: 7.45 + lift, z: -0.25, r: 1.12 },
-          { x: inX * (reach * 0.72), y: 7.15 + lift, z: -1.75, r: 1.00 },
-          { x: inX * (reach * 0.38), y: 8.05 + lift, z: 0.45, r: 1.06 }
+          { x: inX * (reach * 0.82), y: 6.75 + lift, z: 1.65, r: 1.04 },
+          { x: inX * (reach * 0.98), y: 7.15 + lift, z: -0.25, r: 1.12 },
+          { x: inX * (reach * 0.72), y: 6.95 + lift, z: -1.75, r: 1.00 },
+          { x: inX * (reach * 0.38), y: 7.55 + lift, z: 0.45, r: 1.06 }
         ];
 
         limbs.forEach((lb, idx) => {
@@ -4530,11 +5365,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
         const trunkPts = [
           new THREE.Vector3(0, -0.06, 0),
-          new THREE.Vector3(inX * 0.08, 1.95, zBias * 0.25),
-          new THREE.Vector3(inX * 0.30, 4.10, zBias * 0.55),
-          new THREE.Vector3(inX * 0.90, 6.05, zBias * 0.85),
-          new THREE.Vector3(inX * 1.88, 7.60, zBias),
-          new THREE.Vector3(inX * 2.75, 8.55, zBias + 0.15)
+          new THREE.Vector3(inX * 0.08, 1.90, zBias * 0.25),
+          new THREE.Vector3(inX * 0.30, 3.95, zBias * 0.55),
+          new THREE.Vector3(inX * 0.90, 5.75, zBias * 0.85),
+          new THREE.Vector3(inX * 1.88, 7.05, zBias),
+          new THREE.Vector3(inX * 2.75, 7.85, zBias + 0.15)
         ];
         const trunkCurve = addSplineLimb(tree, trunkPts, 0.35, 0.062, {
           steps: 10,
@@ -4563,8 +5398,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           embedDist: 0.18
         });
 
-        const t2a = new THREE.Vector3(inX * (reach * 0.78), 7.75, zBias + 0.95);
-        const t2b = new THREE.Vector3(inX * (reach * 0.56), 7.98, zBias - 1.25);
+        const t2a = new THREE.Vector3(inX * (reach * 0.78), 7.25, zBias + 0.95);
+        const t2b = new THREE.Vector3(inX * (reach * 0.56), 7.40, zBias - 1.25);
         addSplineLimb(tree, [tier2, tier2.clone().lerp(t2a, 0.52).add(new THREE.Vector3(0, 0.16, 0)), t2a], 0.11, 0.038, {
           steps: 5,
           radialSegments: 5,
@@ -4641,7 +5476,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         { side: 1,  z: -6.4, span: 6.0, wall: true,  archetype: 'someiArch',       reach: 5.45, liftY: 0.25, zBias: 0.25, baseX: 6.45 },
         // Fumikiri Railway Crossing Framers (High-clearance above gates & poles)
         { side: -1, z: -20.6, span: 0.0, wall: false, archetype: 'yamazakuraSpire', reach: 5.30, zBias: 0.55, baseX: -6.65 },
-        { side: 1,  z: -28.4, span: 0.0, wall: false, archetype: 'bonsaiSweep',     reach: 5.35, liftY: 1.05, zBias: -0.35, baseX: 6.65 },
+        { side: 1,  z: -28.4, span: 0.0, wall: false, archetype: 'bonsaiSweep',     reach: 5.35, liftY: 0.35, zBias: -0.35, baseX: 6.65 },
         // Destination Plaza Climax (Grand Weeping Sakura + Rich Yaezakura Crown)
         { side: 1,  z: -43.4, span: 7.4, wall: true,  archetype: 'shidareVeil',     scale: 1.14, zBias: 0.25, baseX: 6.35 },
         { side: -1, z: -48.5, span: 0.0, wall: false, archetype: 'yaezakuraCrown',  reach: 4.90, baseX: -7.25 },
@@ -4887,10 +5722,10 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function drawStation1(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const ink = isNight ? '#fff5df' : '#2c221d';
-        const outline = isNight ? '#0b0f22' : '#fbf1dc';
-        const shadowCol = isNight ? '#080916' : '#2c221d';
-        const accentCol = isNight ? '#ff9ee5' : '#edb8c4';
+        const ink = isNight ? '#fff5df' : '#2d1f2b';
+        const outline = isNight ? '#0b0f22' : '#fde8d0';
+        const shadowCol = isNight ? '#080916' : '#2d1f2b';
+        const accentCol = isNight ? '#ff9ee5' : '#f4a498';
 
         const fillCol = layer === 'front' ? ink : (layer === 'accent' ? accentCol : shadowCol);
 
@@ -4907,9 +5742,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         if (layer === 'front') {
           drawBadge(
             ctx, cx, 118, '[ RECRUITING ]',
-            isNight ? '#161b36' : '#fbf1dc',
-            isNight ? '#ff9ee5' : '#2c221d',
-            isNight ? '#fff5df' : '#2c221d',
+            isNight ? '#161b36' : '#fde8d0',
+            isNight ? '#ff9ee5' : '#2d1f2b',
+            isNight ? '#fff5df' : '#2d1f2b',
             31
           );
         } else {
@@ -4949,11 +5784,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function drawStation2(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff5df' : '#2c221d';
-        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(251, 241, 220, 0.96)';
+        const borderCol = isNight ? '#fff5df' : '#2d1f2b';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(255, 241, 226, 0.96)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
+          ctx.fillStyle = layer === 'accent' ? '#f4a498' : (isNight ? '#080916' : '#2d1f2b');
           ctx.fillRect(60, 55, w - 120, h - 110);
           return;
         }
@@ -4965,21 +5800,21 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeRect(60, 55, w - 120, h - 110);
 
         ctx.font = `700 34px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#8a4d5c';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('THE CRAFT', cx, 126);
 
         ctx.font = `900 84px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
+        ctx.fillStyle = isNight ? '#fff5df' : '#2d1f2b';
         ctx.fillText('WE BUILD THE WEB,', cx, 232);
         ctx.fillText('TOOLS & VISUALS', cx, 326);
 
         const badges = [
-          { text: 'FRONTEND',   bg: isNight ? '#fff5df' : '#2c221d', fg: isNight ? '#12162e' : '#fbf1dc', x: cx - 395 },
-          { text: 'BACKEND',    bg: '#edb8c4',                       fg: '#2c221d',                       x: cx - 145 },
-          { text: '3D / WEBGL', bg: isNight ? '#fff5df' : '#2c221d', fg: isNight ? '#12162e' : '#fbf1dc', x: cx + 135 },
-          { text: 'DESIGN',     bg: isNight ? '#1f264d' : '#fbf1dc', fg: isNight ? '#fff5df' : '#2c221d', x: cx + 395 }
+          { text: 'FRONTEND',   bg: isNight ? '#fff5df' : '#2d1f2b', fg: isNight ? '#12162e' : '#fde8d0', x: cx - 395 },
+          { text: 'BACKEND',    bg: '#f4a498',                       fg: '#2d1f2b',                       x: cx - 145 },
+          { text: '3D / WEBGL', bg: isNight ? '#fff5df' : '#2d1f2b', fg: isNight ? '#12162e' : '#fde8d0', x: cx + 135 },
+          { text: 'DESIGN',     bg: isNight ? '#1f264d' : '#fde8d0', fg: isNight ? '#fff5df' : '#2d1f2b', x: cx + 395 }
         ];
         badges.forEach((b) => drawBadge(ctx, b.x, 442, b.text, b.bg, b.fg, borderCol, 30));
       }
@@ -4987,11 +5822,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function drawStation3(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff5df' : '#2c221d';
-        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(251, 241, 220, 0.96)';
+        const borderCol = isNight ? '#fff5df' : '#2d1f2b';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.96)' : 'rgba(255, 241, 226, 0.96)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
+          ctx.fillStyle = layer === 'accent' ? '#f4a498' : (isNight ? '#080916' : '#2d1f2b');
           ctx.fillRect(60, 70, w - 120, h - 140);
           return;
         }
@@ -5003,35 +5838,35 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeRect(60, 70, w - 120, h - 140);
 
         ctx.font = `700 34px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#8a4d5c';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('WHAT WE BUILD', cx, 146);
 
         ctx.font = `900 72px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
+        ctx.fillStyle = isNight ? '#fff5df' : '#2d1f2b';
         ctx.fillText('EVENT WEBSITES', cx, 244);
         ctx.fillText('BLOGS · TOOLS', cx, 332);
 
-        ctx.fillStyle = '#edb8c4';
+        ctx.fillStyle = '#f4a498';
         ctx.fillRect(cx - 520, 392, 1040, 56);
         ctx.lineWidth = 4;
         ctx.strokeStyle = borderCol;
         ctx.strokeRect(cx - 520, 392, 1040, 56);
 
         ctx.font = `700 28px ${monoFont}`;
-        ctx.fillStyle = '#2c221d';
+        ctx.fillStyle = '#2d1f2b';
         ctx.fillText('LIVE EVENT TECH · MEMBER STORIES · ART GALLERIES', cx, 421);
       }
 
       function drawStation4Header(ctx, w, h, layer, isNight) {
         ctx.clearRect(0, 0, w, h);
         const cx = w / 2;
-        const borderCol = isNight ? '#fff5df' : '#2c221d';
-        const panelBg = isNight ? 'rgba(18, 22, 46, 0.97)' : 'rgba(251, 241, 220, 0.97)';
+        const borderCol = isNight ? '#fff5df' : '#2d1f2b';
+        const panelBg = isNight ? 'rgba(18, 22, 46, 0.97)' : 'rgba(255, 241, 226, 0.97)';
 
         if (layer !== 'front') {
-          ctx.fillStyle = layer === 'accent' ? '#edb8c4' : (isNight ? '#080916' : '#2c221d');
+          ctx.fillStyle = layer === 'accent' ? '#f4a498' : (isNight ? '#080916' : '#2d1f2b');
           ctx.fillRect(55, 40, w - 110, h - 80);
           return;
         }
@@ -5043,31 +5878,31 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         ctx.strokeRect(55, 40, w - 110, h - 80);
 
         ctx.font = `700 34px ${monoFont}`;
-        ctx.fillStyle = isNight ? '#ff9ee5' : '#7a5f50';
+        ctx.fillStyle = isNight ? '#ff9ee5' : '#8a4d5c';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('JOIN US', cx, 116);
 
         ctx.font = `900 76px ${displayFont}`;
-        ctx.fillStyle = isNight ? '#fff5df' : '#2c221d';
+        ctx.fillStyle = isNight ? '#fff5df' : '#2d1f2b';
         ctx.fillText('READY TO JOIN', cx, 212);
         ctx.fillText('THE TECH TEAM?', cx, 298);
       }
 
       function drawApplyButtonFace(ctx, w, h, hovered = false) {
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = hovered ? '#dfa1af' : '#edb8c4';
+        ctx.fillStyle = hovered ? '#e88b82' : '#f4a498';
         ctx.fillRect(0, 0, w, h);
 
         ctx.lineWidth = 18;
-        ctx.strokeStyle = '#2c221d';
+        ctx.strokeStyle = '#2d1f2b';
         ctx.strokeRect(9, 9, w - 18, h - 18);
 
         ctx.font = `900 96px ${displayFont}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 15;
-        ctx.strokeStyle = '#2c221d';
+        ctx.strokeStyle = '#2d1f2b';
         ctx.strokeText('apply now', w / 2, h / 2 + 4);
         ctx.fillStyle = '#fff9ee';
         ctx.fillText('apply now', w / 2, h / 2 + 4);
@@ -5075,11 +5910,11 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
 
       function drawExploreButtonFace(ctx, w, h, hovered = false) {
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = hovered ? '#f4b459' : '#fbf1dc';
+        ctx.fillStyle = hovered ? '#f4b459' : '#fde8d0';
         ctx.fillRect(0, 0, w, h);
 
         ctx.lineWidth = 18;
-        ctx.strokeStyle = '#2c221d';
+        ctx.strokeStyle = '#2d1f2b';
         ctx.strokeRect(9, 9, w - 18, h - 18);
 
         ctx.font = `900 96px ${displayFont}`;
@@ -5341,9 +6176,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           stopU: 0.0,
           tintedMask: {
             drawMaskFn: drawStation1Mask,
-            accentDay: 0xedb8c4,
+            accentDay: 0xf4a498,
             accentNight: 0xff9ee5,
-            shadowDay: 0x2c221d,
+            shadowDay: 0x2d1f2b,
             shadowNight: 0x080916
           }
         }));
@@ -5353,9 +6188,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           texW: 1280, texH: 570, drawFn: drawStation2, isDestination: false,
           stopU: zToOverworldProgress(17.0 + 12.0),
           solidBacking: {
-            accentDay: 0xedb8c4,
+            accentDay: 0xf4a498,
             accentNight: 0xedb8c4,
-            shadowDay: 0x2c221d,
+            shadowDay: 0x2d1f2b,
             shadowNight: 0x080916,
             bounds: new THREE.Vector4(60 / 1280, 55 / 570, 1 - 60 / 1280, 1 - 55 / 570)
           }
@@ -5366,9 +6201,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           texW: 1280, texH: 550, drawFn: drawStation3, isDestination: false,
           stopU: zToOverworldProgress(-11.0 + 12.0),
           solidBacking: {
-            accentDay: 0xedb8c4,
+            accentDay: 0xf4a498,
             accentNight: 0xedb8c4,
-            shadowDay: 0x2c221d,
+            shadowDay: 0x2d1f2b,
             shadowNight: 0x080916,
             bounds: new THREE.Vector4(60 / 1280, 70 / 550, 1 - 60 / 1280, 1 - 70 / 550)
           }
@@ -5379,9 +6214,9 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           texW: 1160, texH: 410, drawFn: drawStation4Header, isDestination: true,
           stopU: 1.0,
           solidBacking: {
-            accentDay: 0xedb8c4,
+            accentDay: 0xf4a498,
             accentNight: 0xedb8c4,
-            shadowDay: 0x2c221d,
+            shadowDay: 0x2d1f2b,
             shadowNight: 0x080916,
             bounds: new THREE.Vector4(55 / 1160, 40 / 410, 1 - 55 / 1160, 1 - 40 / 410)
           }
@@ -5394,7 +6229,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         exploreBtnTexHover = createCanvasTex(680, 240, (c, w, h) => drawExploreButtonFace(c, w, h, true), textAniso);
 
         applyBtnMatFront = makeHalftoneTextMat(getActiveBtnTex(false), 1.0, 5.4);
-        applyBtnMatBack = makeSolidHalftoneMat(0x2c221d, 0.98, 5.8, new THREE.Vector4(0, 0, 1, 1), THREE.FrontSide);
+        applyBtnMatBack = makeSolidHalftoneMat(0x2d1f2b, 0.98, 5.8, new THREE.Vector4(0, 0, 1, 1), THREE.FrontSide);
 
         applyBtnGroup = new THREE.Group();
         applyBtnGroup.position.set(0, 0.885, -49.32);
@@ -5556,9 +6391,13 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
       function setOverworldVisibility(visible) {
         world.visible = visible;
         skyDome.visible = visible;
+        distantHorizonGroup.visible = visible;
         const isNight = THEMES[activeThemeName].isNight;
         starField.visible = visible && isNight;
         moonGroup.visible = visible && isNight;
+        sunsetBeamsMesh.visible = visible && !isNight && !perfTier.reducedMotion;
+        sunMotesPoints.visible = visible && !isNight;
+        distantBirdsMesh.visible = visible && !isNight;
         airPetalMesh.visible = visible && petalsEnabled;
         for (let i = 0; i < stations.length; i++) {
           if (!visible) {
@@ -5789,27 +6628,41 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
         hasAppliedTheme = true;
 
         skyUniforms.uSkyTop.value.copy(t.skyTop);
+        skyUniforms.uSkyMid.value.copy(t.skyMid);
         skyUniforms.uSkyBottom.value.copy(t.skyBottom);
+        skyUniforms.uSkyHorizonGlow.value.copy(t.skyHorizonGlow);
         skyUniforms.uSkyDot.value.copy(t.skyDot);
         skyUniforms.uSunGlow.value.copy(t.sunGlow);
+        distantLayerMat.uniforms.uHorizonFogColor.value.copy(t.horizonHazeColor);
+        distantLayerMat.uniforms.uSunsetRimColor.value.copy(t.sunRimColor);
         _overworldFogColor.setHex(t.fogHex);
 
         if (sceneMode === 'overworld') {
+          const camZ = camera.position.z;
           starField.visible = t.isNight;
           moonGroup.visible = t.isNight;
+          distantHorizonGroup.visible = true;
+          distantHorizonGroup.position.set(0, 0, -90.0 + (camZ - CAM_Z_START) * 0.78);
+          sunsetBeamsMesh.visible = !t.isNight && !perfTier.reducedMotion;
+          sunMotesPoints.visible = !t.isNight;
+          distantBirdsMesh.visible = !t.isNight;
           if (t.isNight) {
-            const camZ = camera.position.z;
             starField.position.set(0, 0, camZ);
             moonGroup.position.set(6.8, 13.5, -78.0 + (camZ - CAM_Z_START) * 0.65);
           }
           scene.background.setHex(t.fogHex);
           scene.fog.color.setHex(t.fogHex);
+          scene.fog.density = t.fogDensity;
         }
         sharedUniforms.uFogColor.value.setHex(t.fogHex);
+        sharedUniforms.uFogDensity.value = t.fogDensity;
+        sharedUniforms.uFogDensitySq.value = t.fogDensity * t.fogDensity;
         sharedUniforms.uInkColor.value.copy(t.inkColor);
         sharedUniforms.uAmbientTint.value.copy(t.ambientTint);
         sharedUniforms.uShadowTint.value.copy(t.shadowTint);
         sharedUniforms.uLightDir.value.copy(t.sunDir);
+        sharedUniforms.uSunBackDir.value.copy(t.sunBackDir);
+        sharedUniforms.uSunRimColor.value.copy(t.sunRimColor);
         sharedUniforms.uNightFactor.value = t.isNight ? 1.0 : 0.0;
 
         roadMat.uniforms.uRoadBase.value.copy(t.roadBase);
@@ -5860,8 +6713,8 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           winMatRisoOff.map = winTexRiso;
         }
 
-        matLanternCream.color.setHex(t.isNight ? 0xffd278 : 0xf6e6c8);
-        matLanternRed.color.setHex(t.isNight ? 0xff6e54 : 0xc95a4c);
+        matLanternCream.color.setHex(t.isNight ? 0xffd278 : 0xfce6c4);
+        matLanternRed.color.setHex(t.isNight ? 0xff6e54 : 0xd96454);
         matLanternYellow.color.setHex(t.isNight ? 0xffea75 : 0xf7d265);
         matLanternOrange.color.setHex(t.isNight ? 0xff9242 : 0xef8242);
 
@@ -6197,6 +7050,14 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           }
 
           skyDome.position.set(0, 0, camZ);
+          distantHorizonGroup.position.set(0, 0, -90.0 + (camZ - CAM_Z_START) * 0.78);
+          if (!perfTier.reducedMotion) {
+            for (let c = 0; c < distantClouds.length; c++) {
+              const dc = distantClouds[c];
+              dc.mesh.position.x += dc.speed * dt;
+              if (dc.mesh.position.x > 72) dc.mesh.position.x = -72;
+            }
+          }
           if (starField.visible) {
             starField.position.set(0, 0, camZ);
           }
@@ -6395,16 +7256,20 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
           _blendFog.copy(_overworldFogColor).lerp(_castleFogColor, atm);
           scene.background.copy(_blendBg);
           scene.fog.color.copy(_blendFog);
-          scene.fog.density = THREE.MathUtils.lerp(0.0112, 0.0115, atm);
+          scene.fog.density = THREE.MathUtils.lerp(THEMES[activeThemeName].fogDensity, 0.0115, atm);
 
           // Clean street-to-shaft handoff: hide Sakura Street the exact instant camera drops into the open trapdoor
           // (zero asphalt underside clipping!), and only reveal Castle interior once inside the shaft!
           const belowStreet = Boolean(pose.belowStreet || camera.position.y < -0.18);
           world.visible = !belowStreet;
           skyDome.visible = !belowStreet;
+          distantHorizonGroup.visible = !belowStreet;
           const isNightNow = THEMES[activeThemeName].isNight;
           starField.visible = !belowStreet && isNightNow;
           moonGroup.visible = !belowStreet && isNightNow;
+          sunsetBeamsMesh.visible = !belowStreet && !isNightNow && !perfTier.reducedMotion;
+          sunMotesPoints.visible = !belowStreet && !isNightNow;
+          distantBirdsMesh.visible = !belowStreet && !isNightNow;
           airPetalMesh.visible = !belowStreet && petalsEnabled;
           castle.castleRoot.visible = belowStreet;
           if (belowStreet) {
@@ -6433,7 +7298,7 @@ export function initSakuraScene(THREE, canvas, callbacks = {}) {
             const curTheme = THEMES[activeThemeName];
             scene.background.setHex(curTheme.fogHex);
             scene.fog.color.setHex(curTheme.fogHex);
-            scene.fog.density = 0.0112;
+            scene.fog.density = curTheme.fogDensity;
             camera.fov = baseFov;
             camera.updateProjectionMatrix();
             targetProgress = 1;

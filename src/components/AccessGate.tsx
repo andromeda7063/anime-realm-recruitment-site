@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ALLOWED_GOOGLE_DOMAIN,
+  IS_DEV_MODE,
+  createDevOverrideUser,
   getGoogleClientId,
   loadGoogleGsiScript,
   validateVitCredential,
@@ -323,6 +325,23 @@ export default function AccessGate({
                   className="mb-4 px-3.5 py-2.5 bg-[#c93828] text-[#fff8eb] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] font-mono-tech text-xs leading-relaxed"
                 >
                   {authError}
+                </div>
+              )}
+
+              {/* DEV-ONLY OVERRIDE: Unlocks full questionnaire locally without .env or Sheets linking */}
+              {IS_DEV_MODE && (
+                <div className="mb-4 p-3 bg-[#fff3d6] border-2 border-[#c93828] shadow-[3px_3px_0px_#211613]">
+                  <div className="flex items-center justify-between gap-2 mb-2 font-mono-tech text-[10px] font-bold uppercase tracking-[0.14em] text-[#8e2d20]">
+                    <span>[ DEV SERVER ONLY ]</span>
+                    <span>NO .ENV · NO SHEETS</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAuthenticated(createDevOverrideUser())}
+                    className="w-full px-4 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer"
+                  >
+                    DEV OVERRIDE: OPEN FULL QUESTIONNAIRE →
+                  </button>
                 </div>
               )}
 

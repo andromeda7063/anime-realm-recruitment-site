@@ -74,6 +74,8 @@ describe('appsScriptClient.ts — CORS-safe fetch & error handling', () => {
           answers: { fullName: 'Tanjiro Kamado' },
           otherDomainText: 'Shaders',
           pasteMetrics: {},
+          copyMetrics: { editorialDesign: { copyCount: 1, lastCopiedAt: '2026-12-06T18:00:30.000Z' } },
+          firstOpenedAt: '2026-12-06T17:55:00.000Z',
           submittedAt: null,
           updatedAt: '2026-12-06T18:01:00.000Z',
         }),
@@ -99,6 +101,8 @@ describe('appsScriptClient.ts — CORS-safe fetch & error handling', () => {
       expect(res.data.status).toBe('DRAFT');
       expect(res.data.answers.fullName).toBe('Tanjiro Kamado');
       expect(res.data.otherDomainText).toBe('Shaders');
+      expect(res.data.copyMetrics?.editorialDesign?.copyCount).toBe(1);
+      expect(res.data.firstOpenedAt).toBe('2026-12-06T17:55:00.000Z');
     }
   });
 

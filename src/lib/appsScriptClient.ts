@@ -1,5 +1,6 @@
 import type { FormAnswers } from './questionnaireData';
 import type { PasteMetricsMap, PasteTelemetrySummary } from './pasteTracker';
+import type { CopyMetricsMap } from './copyGuard';
 
 export function getAppsScriptEndpoint(): string {
   return (
@@ -15,6 +16,8 @@ export interface CloudDraftState {
   answers: FormAnswers;
   otherDomainText: string;
   pasteMetrics: PasteMetricsMap;
+  copyMetrics?: CopyMetricsMap;
+  firstOpenedAt?: string | null;
   submittedAt: string | null;
   updatedAt: string | null;
 }
@@ -25,6 +28,8 @@ export interface SyncPayloadData {
   answeredCount: number;
   pasteMetrics: PasteMetricsMap;
   pasteSummary: PasteTelemetrySummary;
+  copyMetrics?: CopyMetricsMap;
+  firstOpenedAt?: string | null;
   updatedAt: string;
 }
 
@@ -46,6 +51,8 @@ interface RawAppsScriptResponse {
   answers?: FormAnswers;
   otherDomainText?: string;
   pasteMetrics?: PasteMetricsMap;
+  copyMetrics?: CopyMetricsMap;
+  firstOpenedAt?: string | null;
   submittedAt?: string | null;
   updatedAt?: string | null;
 }
@@ -137,6 +144,8 @@ export async function loadCloudProgress(idToken: string): Promise<AppsScriptResu
       answers: d.answers && typeof d.answers === 'object' ? d.answers : {},
       otherDomainText: typeof d.otherDomainText === 'string' ? d.otherDomainText : '',
       pasteMetrics: d.pasteMetrics && typeof d.pasteMetrics === 'object' ? d.pasteMetrics : {},
+      copyMetrics: d.copyMetrics && typeof d.copyMetrics === 'object' ? d.copyMetrics : {},
+      firstOpenedAt: typeof d.firstOpenedAt === 'string' && d.firstOpenedAt ? d.firstOpenedAt : null,
       submittedAt: typeof d.submittedAt === 'string' && d.submittedAt ? d.submittedAt : null,
       updatedAt: typeof d.updatedAt === 'string' && d.updatedAt ? d.updatedAt : null,
     },

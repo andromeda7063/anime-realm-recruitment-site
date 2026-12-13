@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --paper: #fbf1dc;
-  --ink: #2c221d;
-  --pink: #edb8c4;
-  --pink-hover: #dfa1af;
-  --card-bg: rgba(251, 241, 220, 0.96);
-  --frame-ink: #2c221d;
+  --paper: #fde8d0;
+  --ink: #2d1f2b;
+  --pink: #f4a498;
+  --pink-hover: #e88b82;
+  --card-bg: rgba(255, 241, 226, 0.95);
+  --frame-ink: #2d1f2b;
 }
 
 [data-theme="night"] {

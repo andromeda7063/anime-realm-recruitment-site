@@ -2150,7 +2150,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
       rightDoor,
       seamGlow,
       closedOffset: doorW * 0.5,
-      openOffset: doorW * 1.48,
+      openOffset: doorW * 1.38,
       openDist,
       fullOpenDist,
       wingTags,
@@ -2741,7 +2741,12 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
           withRoof: i % 2 === 0,
           withGlow: false,
         });
-        nearPav.position.set(side * (width * 0.5 + 4.8 + (i % 2) * 1.1), -4.5 + (i % 3) * 1.8, lz);
+        const entranceClearance = i === 0 ? 3.8 : 0;
+        nearPav.position.set(
+          side * (width * 0.5 + 4.8 + (i % 2) * 1.1 + entranceClearance),
+          -4.5 + (i % 3) * 1.8,
+          lz
+        );
         if (i % 3 === 2) {
           // Sideways Escher cantilevered balcony room jutting out!
           nearPav.rotation.z = side * (Math.PI / 2);
@@ -3773,15 +3778,15 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     ctx.strokeRect(ix, iy, w - ix * 2, h - iy * 2);
 
     const hx = Math.round(98 * sx);
-    const hy = Math.round(120 * sy);
-    const hs = Math.round(88 * sx);
+    const hs = Math.round(84 * sx);
+    const hy = Math.round((h - hs) * 0.5);
     ctx.fillStyle = theme.hankoBg;
     ctx.fillRect(hx, hy, hs, hs);
     ctx.lineWidth = Math.max(1, Math.round(4 * sx));
     ctx.strokeStyle = theme.border;
     ctx.strokeRect(hx, hy, hs, hs);
     ctx.fillStyle = theme.hankoFg;
-    ctx.font = `700 ${Math.round(52 * sx)}px serif`;
+    ctx.font = `700 ${Math.round(50 * sx)}px serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(meta.kanji, hx + hs * 0.5, hy + hs * 0.5 + 1);
@@ -3789,24 +3794,20 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     const textCenterX = cx + Math.round(44 * sx);
     const maxTextW = w - Math.round(340 * sx);
 
-    ctx.font = `700 ${Math.round(24 * sx)}px ${monoFont}`;
-    ctx.fillStyle = theme.eyebrow;
-    ctx.textAlign = 'center';
-    ctx.fillText(`${meta.code} // ${meta.corridorName}`, textCenterX, Math.round(128 * sy), maxTextW);
-
-    ctx.font = `900 ${Math.round(56 * sx)}px ${displayFont}`;
+    ctx.font = `900 ${Math.round(54 * sx)}px ${displayFont}`;
     ctx.fillStyle = theme.title;
-    ctx.fillText(meta.title.toUpperCase(), textCenterX, Math.round(218 * sy), maxTextW);
+    ctx.textAlign = 'center';
+    ctx.fillText(meta.title.toUpperCase(), textCenterX, Math.round(h * 0.42), maxTextW);
 
     ctx.font = `700 ${Math.round(22 * sx)}px ${monoFont}`;
     ctx.fillStyle = theme.sub;
-    ctx.fillText(meta.subtitle.toUpperCase(), textCenterX, Math.round(302 * sy), maxTextW);
+    ctx.fillText(meta.subtitle.toUpperCase(), textCenterX, Math.round(h * 0.67), maxTextW);
   }
 
   const sectionGates = [];
   const SECTION_GATE_W = 768;
-  const SECTION_GATE_H = 280;
-  const SECTION_GATE_BOUNDS = [37 / 768, 31 / 280, (768 - 37) / 768, (280 - 31) / 280];
+  const SECTION_GATE_H = 214;
+  const SECTION_GATE_BOUNDS = [37 / 768, 24 / 214, (768 - 37) / 768, (214 - 24) / 214];
   let sharedGateGeo = null;
 
   function create3DSectionGate(sectionId, pos, yaw) {
@@ -3818,7 +3819,7 @@ export function buildInfinityCastle(THREE, scene, renderer, helpers) {
     group.rotation.y = yaw;
 
     if (!sharedGateGeo) {
-      sharedGateGeo = new THREE.PlaneGeometry(5.1, 1.85);
+      sharedGateGeo = new THREE.PlaneGeometry(5.1, 1.42);
     }
     const geo = sharedGateGeo;
     const texFront = trackProcTex(

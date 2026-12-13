@@ -58,37 +58,37 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     title: 'Infinity Castle Entrance',
     shortTitle: 'Entrance',
     corridorName: 'NAKIME’S BIWA GATE',
-    subtitle: 'Anime Realm - Corps Tech Recruitment',
+    subtitle: 'Anime Realm - Technical Team Recruitment',
     accentHex: '#d94832',
     motifLabel: 'ENTRY DOSSIER',
   },
   A: {
     id: 'A',
-    code: 'WING I · SEC A',
+    code: 'SECTION A',
     kanji: '鴉',
     verticalJp: '鬼殺隊・鎹鴉ノ間',
     title: 'Personal Information',
     shortTitle: 'Personal',
     corridorName: 'KASUGAI CROW BRIDGE',
-    subtitle: 'Who you are & where your Kasugai Crow reports',
+    subtitle: 'Basic details, contact info & profiles',
     accentHex: '#c93b2b',
     motifLabel: 'WASHI REGISTRY',
   },
   B: {
     id: 'B',
-    code: 'WING II · SEC B',
+    code: 'SECTION B',
     kanji: '図',
     verticalJp: '産屋敷・無限城図',
     title: 'Technical Background',
     shortTitle: 'Technical',
     corridorName: 'KIRIYA’S CASTLE MAP',
-    subtitle: 'Your breathing forms, tech stack & past builds',
+    subtitle: 'Domains, tech stack & past projects',
     accentHex: '#221c1a',
     motifLabel: 'SKETCH MAP',
   },
   C: {
     id: 'C',
-    code: 'WING III · SEC C',
+    code: 'SECTION C',
     kanji: '蓮',
     verticalJp: '血鬼術・蓮葉氷',
     title: 'Practical Problem-Solving',
@@ -100,13 +100,13 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
   },
   D: {
     id: 'D',
-    code: 'WING IV · SEC D',
+    code: 'SECTION D',
     kanji: '柱',
     verticalJp: '柱稽古・全集中',
     title: 'Learning and Collaboration',
     shortTitle: 'Collaboration',
     corridorName: 'UPPER KIZUKI CHAMBER',
-    subtitle: 'Hashira Training - how you learn, debug & grow',
+    subtitle: 'How you learn, debug & collaborate',
     accentHex: '#e8b95a',
     motifLabel: 'BYOBU FOLIO',
   },
@@ -118,7 +118,7 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     title: 'Seal & Submit Application',
     shortTitle: 'Submit',
     corridorName: 'AKAZA’S COMPASS ARENA',
-    subtitle: 'Lock your Compass Needle & dispatch to the tech team',
+    subtitle: 'Review your answers & submit your application',
     accentHex: '#46a8e8',
     motifLabel: 'COMPASS ARENA',
   },
@@ -201,7 +201,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'e.g. Tanjiro Kamado',
     inputType: 'text',
     required: true,
-    tagLabel: 'APPLICANT IDENTITY',
+    tagLabel: 'PERSONAL INFO',
     cardVariant: 'identity',
     weight: 0.9,
   },
@@ -214,7 +214,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'e.g. 24BCE1234',
     inputType: 'text',
     required: true,
-    tagLabel: 'CAMPUS REGISTRY',
+    tagLabel: 'STUDENT ID',
     cardVariant: 'identity',
     weight: 0.9,
   },
@@ -227,7 +227,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'e.g. 2nd Year, Computer Science & Engineering',
     inputType: 'text',
     required: true,
-    tagLabel: 'ACADEMIC DIVISION',
+    tagLabel: 'ACADEMICS',
     cardVariant: 'identity',
     weight: 0.9,
   },
@@ -240,7 +240,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'you@example.com',
     inputType: 'email',
     required: true,
-    tagLabel: 'DIRECT DISPATCH',
+    tagLabel: 'CONTACT',
     cardVariant: 'identity',
     weight: 0.9,
   },
@@ -253,7 +253,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: '+91 98765 43210',
     inputType: 'tel',
     required: true,
-    tagLabel: 'DIRECT DISPATCH',
+    tagLabel: 'CONTACT',
     cardVariant: 'identity',
     weight: 0.9,
   },
@@ -263,11 +263,11 @@ const RAW_STOPS: RawStopDef[] = [
     sectionId: 'A',
     questionNumber: 6,
     prompt: 'GitHub profile link',
-    helper: 'Share your GitHub profile URL (or type N/A if you are just getting started).',
+    helper: 'Share your GitHub profile URL.',
     placeholder: 'https://github.com/username',
     inputType: 'url',
-    required: false,
-    tagLabel: 'SIGNAL // CODE REPO',
+    required: true,
+    tagLabel: 'GITHUB',
     cardVariant: 'signal',
     weight: 0.9,
   },
@@ -277,11 +277,11 @@ const RAW_STOPS: RawStopDef[] = [
     sectionId: 'A',
     questionNumber: 7,
     prompt: 'LinkedIn profile link',
-    helper: 'Share your LinkedIn profile URL (or leave blank if you do not have one yet).',
+    helper: 'Share your LinkedIn profile URL.',
     placeholder: 'https://linkedin.com/in/username',
     inputType: 'url',
-    required: false,
-    tagLabel: 'SIGNAL // NETWORK',
+    required: true,
+    tagLabel: 'LINKEDIN',
     cardVariant: 'signal',
     weight: 0.9,
   },
@@ -295,7 +295,7 @@ const RAW_STOPS: RawStopDef[] = [
     inputType: 'url',
     required: false,
     optionalTag: true,
-    tagLabel: 'SIGNAL // SHOWCASE',
+    tagLabel: 'PORTFOLIO',
     cardVariant: 'signal',
     weight: 0.9,
     jumpAfter: { id: 'jump-A-B', toSection: 'B', weight: 1.55 },
@@ -312,7 +312,7 @@ const RAW_STOPS: RawStopDef[] = [
     inputType: 'checkboxes',
     options: TECHNICAL_DOMAINS,
     required: true,
-    tagLabel: 'SCHEMATIC 01 // SKILL MATRIX',
+    tagLabel: 'DOMAINS',
     cardVariant: 'matrix',
     weight: 1.15,
   },
@@ -326,7 +326,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'e.g. TypeScript & React (comfortable), PostgreSQL & Prisma (intermediate), Docker (learning)...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'SCHEMATIC 02 // TOOLCHAIN',
+    tagLabel: 'TECH STACK',
     cardVariant: 'blueprint',
     weight: 1.05,
   },
@@ -340,7 +340,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Tell us what draws you to it and where you put it to work...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'SCHEMATIC 03 // SIGNATURE WEAPON',
+    tagLabel: 'FAVORITE TOOL',
     cardVariant: 'blueprint',
     weight: 1.05,
   },
@@ -354,7 +354,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Describe the problem, stack, your role, and any repo/live link...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'SCHEMATIC 04 // FIELD BUILD',
+    tagLabel: 'PROJECTS',
     cardVariant: 'blueprint',
     weight: 1.05,
     jumpAfter: { id: 'jump-B-C', toSection: 'C', weight: 1.55 },
@@ -371,7 +371,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Sketch out your pages, roles (writer/editor/reader), schema, and tech choices...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'TRIAL 01 // EDITORIAL PLATFORM',
+    tagLabel: 'CASE STUDY 01',
     cardVariant: 'case-editorial',
     weight: 1.1,
   },
@@ -385,7 +385,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Walk us through how you would track scans, enforce uniqueness, and prevent tampering...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'TRIAL 02 // POKÉHUNT QR INTEGRITY',
+    tagLabel: 'CASE STUDY 02',
     cardVariant: 'case-qr',
     weight: 1.1,
   },
@@ -398,7 +398,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Explain your workflow for resolving conflicts safely and communicating with teammates...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'TRIAL 03 // MERGE CONFLICT',
+    tagLabel: 'CASE STUDY 03',
     cardVariant: 'case-git',
     weight: 1.05,
     jumpAfter: { id: 'jump-C-D', toSection: 'D', weight: 1.55 },
@@ -414,7 +414,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Share how you integrate AI into your workflow and how you test/review its output...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'FOLIO 01 // AI WORKFLOW',
+    tagLabel: 'AI & WORKFLOW',
     cardVariant: 'folio',
     weight: 1.05,
   },
@@ -427,7 +427,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'How do you ramp up, prototype, and ask for help when needed?',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'FOLIO 02 // UNCHARTED STACK',
+    tagLabel: 'LEARNING',
     cardVariant: 'folio',
     weight: 1.0,
   },
@@ -440,7 +440,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Describe the bug or blocker, what you tried, and what finally cracked it...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'FOLIO 03 // WAR STORY',
+    tagLabel: 'DEBUGGING',
     cardVariant: 'folio',
     weight: 1.0,
   },
@@ -453,7 +453,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'Tell us what excites you about building for the club...',
     inputType: 'textarea',
     required: true,
-    tagLabel: 'FOLIO 04 // CALLING',
+    tagLabel: 'MOTIVATION',
     cardVariant: 'folio',
     weight: 1.0,
   },
@@ -466,7 +466,7 @@ const RAW_STOPS: RawStopDef[] = [
     placeholder: 'e.g. 5–7 hours per week (more during event weeks)',
     inputType: 'text',
     required: true,
-    tagLabel: 'FOLIO 05 // CADENCE',
+    tagLabel: 'AVAILABILITY',
     cardVariant: 'folio',
     weight: 0.95,
   },
@@ -480,7 +480,7 @@ const RAW_STOPS: RawStopDef[] = [
     inputType: 'textarea',
     required: false,
     optionalTag: true,
-    tagLabel: 'FOLIO 06 // OPEN SCROLL',
+    tagLabel: 'ADDITIONAL NOTES',
     cardVariant: 'folio',
     weight: 1.0,
     jumpAfter: { id: 'jump-D-submit', toSection: 'submit', weight: 1.45 },
@@ -577,6 +577,63 @@ export const TOTAL_QUESTIONS = CASTLE_STOPS.filter((s) => s.kind === 'question')
 
 export interface FormAnswers {
   [key: string]: string | string[];
+}
+
+export const MAX_NAME_LENGTH = 100;
+const REG_NUMBER_REGEX = /^\d{2}[A-Za-z]{3}\d{4}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_ALLOWED_CHARS_REGEX = /^\+?[\d\s().-]+$/;
+
+export function validateFieldAnswer(
+  stopId: string,
+  value: string | string[] | undefined
+): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  if (stopId === 'fullName') {
+    if (trimmed.length > MAX_NAME_LENGTH) {
+      return `Name must be ${MAX_NAME_LENGTH} characters or fewer.`;
+    }
+    return null;
+  }
+
+  if (stopId === 'regNumber') {
+    if (!REG_NUMBER_REGEX.test(trimmed)) {
+      return 'Enter a valid student ID in YYXXXNNNN format (e.g. 24BLC1120).';
+    }
+    return null;
+  }
+
+  if (stopId === 'email') {
+    if (!EMAIL_REGEX.test(trimmed)) {
+      return 'Enter a valid email address.';
+    }
+    return null;
+  }
+
+  if (stopId === 'phone') {
+    const digits = trimmed.replace(/\D/g, '');
+    if (!PHONE_ALLOWED_CHARS_REGEX.test(trimmed) || digits.length < 7 || digits.length > 15) {
+      return 'Enter a valid phone number (7–15 digits, e.g. +91 98765 43210).';
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function getInvalidStops(answers: FormAnswers): { stop: CastleStop; error: string }[] {
+  const invalid: { stop: CastleStop; error: string }[] = [];
+  for (const stop of CASTLE_STOPS) {
+    if (stop.kind !== 'question') continue;
+    const err = validateFieldAnswer(stop.id, answers[stop.id]);
+    if (err) {
+      invalid.push({ stop, error: err });
+    }
+  }
+  return invalid;
 }
 
 export function isQuestionAnswered(stop: CastleStop, answers: FormAnswers): boolean {

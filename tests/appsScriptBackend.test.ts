@@ -20,10 +20,13 @@ interface TokenInfoMock {
 function createAppsScriptHarness(options?: {
   clientIdProperty?: string | null;
   tokenResponses?: Record<string, TokenInfoMock>;
+  unboundSpreadsheet?: boolean;
+  lockThrows?: boolean;
 }) {
   const sheets = new Map<string, MockSheet>();
   let lockAcquireCount = 0;
   let lockReleaseCount = 0;
+  const loggedErrors: unknown[][] = [];
 
   class MockRange {
     constructor(
@@ -60,6 +63,8 @@ function createAppsScriptHarness(options?: {
     setFontColor() { return this; }
     setVerticalAlignment() { return this; }
     setWrap() { return this; }
+    createFilter() { this.sheet.hasFilter = true; return {}; }
+    setDataValidation(rule: unknown) { this.sheet.dataValidations.push(rule); return this; }
   }
 
   class MockSheet {
@@ -68,6 +73,8 @@ function createAppsScriptHarness(options?: {
     frozenCols = 0;
     hiddenCols: number[] = [];
     conditionalRules: unknown[] = [];
+    hasFilter = false;
+    dataValidations: unknown[] = [];
 
     getLastRow() {
       return this.rows.length;
@@ -95,6 +102,7 @@ function createAppsScriptHarness(options?: {
     setFrozenColumns(n: number) { this.frozenCols = n; }
     hideColumns(col: number) { this.hiddenCols.push(col); }
     setConditionalFormatRules(rules: unknown[]) { this.conditionalRules = rules; }
+    getFilter() { return this.hasFilter ? {} : null; }
   }
 
   const propMap = new Map<string, string>();
@@ -118,16 +126,42 @@ function createAppsScriptHarness(options?: {
   };
 
   const sandbox: Record<string, unknown> = {
+    console: {
+      error: (...args: unknown[]) => {
+        loggedErrors.push(args);
+      },
+    },
     SpreadsheetApp: {
-      getActiveSpreadsheet: () => ({
-        getSheetByName: (name: string) => sheets.get(name) || null,
-        insertSheet: (name: string) => {
-          const s = new MockSheet();
-          sheets.set(name, s);
-          return s;
-        },
-      }),
+      getActiveSpreadsheet: () =>
+        options?.unboundSpreadsheet
+          ? null
+          : {
+              getSheetByName: (name: string) => sheets.get(name) || null,
+              insertSheet: (name: string) => {
+                const s = new MockSheet();
+                sheets.set(name, s);
+                return s;
+              },
+            },
       newConditionalFormatRule: makeRuleBuilder,
+      newDataValidation: () => {
+        const dv: Record<string, unknown> = {};
+        const b = {
+          requireValueInList(vals: string[], showDropDown: boolean) {
+            dv.vals = vals;
+            dv.showDropDown = showDropDown;
+            return b;
+          },
+          setAllowInvalid(allow: boolean) {
+            dv.allowInvalid = allow;
+            return b;
+          },
+          build() {
+            return dv;
+          },
+        };
+        return b;
+      },
     },
     PropertiesService: {
       getScriptProperties: () => ({
@@ -135,10 +169,15 @@ function createAppsScriptHarness(options?: {
       }),
     },
     LockService: {
-      getScriptLock: () => ({
-        waitLock: () => { lockAcquireCount++; },
-        releaseLock: () => { lockReleaseCount++; },
-      }),
+      getScriptLock: () => {
+        if (options?.lockThrows) {
+          throw new Error('LockService unavailable');
+        }
+        return {
+          waitLock: () => { lockAcquireCount++; },
+          releaseLock: () => { lockReleaseCount++; },
+        };
+      },
     },
     UrlFetchApp: {
       fetch: (url: string) => {
@@ -184,12 +223,24 @@ function createAppsScriptHarness(options?: {
     return JSON.parse(out.getContent());
   };
 
+  const callRawPost = (rawContents: string) => {
+    const out = (
+      ctx as { doPost: (e: unknown) => { getContent: () => string } }
+    ).doPost({
+      postData: { contents: rawContents },
+    });
+    return JSON.parse(out.getContent());
+  };
+
   return {
     callGet,
     callPost,
+    callRawPost,
     setupSheet: () => (ctx as { setupSheet: () => void }).setupSheet(),
     getSheet: () => sheets.get('Applications')!,
+    getDashboardSheet: () => sheets.get('Dashboard')!,
     getLockStats: () => ({ acquired: lockAcquireCount, released: lockReleaseCount }),
+    getLoggedErrors: () => loggedErrors,
   };
 }
 
@@ -234,11 +285,19 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
 
     h.setupSheet();
     const sheet = h.getSheet();
-    expect(sheet.rows[0].length).toBe(33);
+    expect(sheet.rows[0].length).toBe(44);
     expect(sheet.frozenRows).toBe(1);
-    expect(sheet.frozenCols).toBe(3);
-    expect(sheet.hiddenCols).toEqual([33]);
-    expect(sheet.conditionalRules.length).toBe(4);
+    expect(sheet.frozenCols).toBe(4);
+    expect(sheet.hiddenCols).toEqual([44]);
+    expect(sheet.hasFilter).toBe(true);
+    expect(sheet.dataValidations.length).toBe(1);
+    expect(sheet.conditionalRules.length).toBe(11);
+
+    const dash = h.getDashboardSheet();
+    expect(dash).toBeDefined();
+    expect(dash.rows[0][0]).toContain('DASHBOARD');
+    expect(dash.rows.some((r) => String(r[1]).includes("COUNTIF('Applications'!D2:D"))).toBe(true);
+    expect(dash.rows.some((r) => String(r[1]).includes("AVERAGEIF('Applications'!C2:C"))).toBe(true);
   });
 
   it('enforces server-side tokeninfo verification (client ID, expiry, domain, email_verified)', () => {
@@ -312,7 +371,7 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
     const load1 = h.callPost({ action: 'load', idToken: 'vit_tanjiro' });
     expect(load1).toMatchObject({ ok: true, found: false, status: null });
 
-    // 2. Save partial draft
+    // 2. Save partial draft with copyMetrics + firstOpenedAt
     const draftPasteMetrics = {
       editorialDesign: {
         pasteCount: 1,
@@ -322,13 +381,21 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
         lastPastedAt: '2026-12-06T18:00:00.000Z',
       },
     };
+    const draftCopyMetrics = {
+      editorialDesign: {
+        copyCount: 2,
+        lastCopiedAt: '2026-12-06T17:59:00.000Z',
+      },
+    };
     const draftRes = h.callPost({
       action: 'save_draft',
       idToken: 'vit_tanjiro',
       answers: { fullName: 'Tanjiro Kamado', phone: '+91 98765 43210' },
       otherDomainText: 'WebGL Shaders',
       answeredCount: 2,
+      firstOpenedAt: '2026-12-06T17:50:00.000Z',
       pasteMetrics: draftPasteMetrics,
+      copyMetrics: draftCopyMetrics,
       pasteSummary: {
         anyFlagged: true,
         flaggedQuestions: ['Q13'],
@@ -339,7 +406,12 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
     expect(draftRes).toMatchObject({ ok: true, status: 'DRAFT', submittedAt: null });
     expect(h.getSheet().getLastRow()).toBe(2); // header + 1 student row
 
-    // 3. Reload draft on a fresh device -> restores exact unescaped phone & paste metrics
+    // Simulate a reviewer adding triage decision, score, and notes on row 2
+    h.getSheet().setCell(2, 8, 'SHORTLIST');
+    h.getSheet().setCell(2, 9, 9);
+    h.getSheet().setCell(2, 10, 'Strong portfolio & clean architecture');
+
+    // 3. Reload draft on a fresh device -> restores phone, pasteMetrics, copyMetrics, firstOpenedAt
     const load2 = h.callPost({ action: 'load', idToken: 'vit_tanjiro' });
     expect(load2.ok).toBe(true);
     expect(load2.found).toBe(true);
@@ -347,8 +419,10 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
     expect(load2.answers.phone).toBe('+91 98765 43210');
     expect(load2.otherDomainText).toBe('WebGL Shaders');
     expect(load2.pasteMetrics).toEqual(draftPasteMetrics);
+    expect(load2.copyMetrics).toEqual(draftCopyMetrics);
+    expect(load2.firstOpenedAt).toBe('2026-12-06T17:50:00.000Z');
 
-    // 4. Submit with missing required fields -> VALIDATION error
+    // 4. Submit with missing required fields or invalid format -> VALIDATION error
     const badSubmit = h.callPost({
       action: 'submit',
       idToken: 'vit_tanjiro',
@@ -356,7 +430,14 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
     });
     expect(badSubmit).toMatchObject({ ok: false, code: 'VALIDATION' });
 
-    // 5. Submit complete application -> upserts SAME row, sets SUBMITTED & First Submitted At
+    const badRegSubmit = h.callPost({
+      action: 'submit',
+      idToken: 'vit_tanjiro',
+      answers: makeCompleteAnswers({ regNumber: 'INVALID' }),
+    });
+    expect(badRegSubmit).toMatchObject({ ok: false, code: 'VALIDATION' });
+
+    // 5. Submit complete application -> upserts SAME row, preserves Reviewer triage, computes Risk & Metrics
     const fullAnswers = makeCompleteAnswers();
     const submit1 = h.callPost({
       action: 'submit',
@@ -364,7 +445,9 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
       answers: fullAnswers,
       otherDomainText: 'WebGL Shaders',
       answeredCount: 20,
+      firstOpenedAt: '2026-12-06T17:50:00.000Z',
       pasteMetrics: draftPasteMetrics,
+      copyMetrics: draftCopyMetrics,
       pasteSummary: {
         anyFlagged: true,
         flaggedQuestions: ['Q13'],
@@ -377,18 +460,28 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
     expect(typeof submit1.submittedAt).toBe('string');
     expect(h.getSheet().getLastRow()).toBe(2); // STILL 1 student row!
 
-    // Check formula-injection neutralization in sheet cells (phone '+91...' & Q21 '=HYPERLINK...')
+    // Check reviewer-first front columns, triage preservation, and formula-injection neutralization
     const tanjiroRow = h.getSheet().rows[1];
     expect(tanjiroRow[0]).toBe('tanjiro.kamado2024@vitstudent.ac.in');
     expect(tanjiroRow[2]).toBe('SUBMITTED');
-    expect(tanjiroRow[10]).toBe("'+91 98765 43210"); // Q5 Phone safely escaped for Excel
-    expect(tanjiroRow[15]).toBe('WebGL Shaders'); // Q9b Other Domain populated when 'Other' selected
-    expect(tanjiroRow[27]).toBe('\'=HYPERLINK("http://evil.example","hi")'); // Q21 formula escaped!
-    expect(tanjiroRow[28]).toBe('YES'); // Paste Flagged
-    expect(tanjiroRow[29]).toBe('Q13'); // Flagged Questions
-    expect(tanjiroRow[30]).toBe('Q13: 1 paste, 58/58 chars (100%)');
+    expect(tanjiroRow[3]).toBe('HIGH RISK'); // Review Risk (pasteRatio = 1.0 >= 0.6)
+    expect(tanjiroRow[4]).toBe('NO'); // Canary Hit
+    expect(tanjiroRow[5]).toBe('YES'); // Paste Flagged
+    expect(tanjiroRow[6]).toBe('YES'); // Question Copied
+    expect(tanjiroRow[7]).toBe('SHORTLIST'); // Preserved Reviewer Decision!
+    expect(tanjiroRow[8]).toBe(9); // Preserved Reviewer Score!
+    expect(tanjiroRow[9]).toBe('Strong portfolio & clean architecture'); // Preserved Reviewer Notes!
+    expect(tanjiroRow[14]).toBe(2); // Revisions incremented (draft + submit)
+    expect(Number(tanjiroRow[16])).toBeGreaterThan(30); // Total Subjective Words
+    expect(tanjiroRow[21]).toBe("'+91 98765 43210"); // Q5 Phone safely escaped for Excel
+    expect(tanjiroRow[26]).toBe('WebGL Shaders'); // Q9b Other Domain populated
+    expect(tanjiroRow[38]).toBe('\'=HYPERLINK("http://evil.example","hi")'); // Q21 formula escaped!
+    expect(tanjiroRow[39]).toBe('NONE'); // Canary Matches
+    expect(tanjiroRow[40]).toBe('Q13'); // Flagged Paste Questions
+    expect(tanjiroRow[41]).toBe('Q13: 1 paste, 58/58 chars (100%)'); // Paste Details
+    expect(tanjiroRow[42]).toBe('Q13 (2x)'); // Copied Questions
 
-    // 6. Post-submit edit preserves original First Submitted At and SUBMITTED status
+    // 6. Post-submit edit preserves original First Submitted At, SUBMITTED status, and Reviewer triage
     const editRes = h.callPost({
       action: 'save_draft',
       idToken: 'vit_tanjiro',
@@ -396,15 +489,18 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
       otherDomainText: 'WebGL Shaders',
       answeredCount: 20,
       pasteMetrics: draftPasteMetrics,
+      copyMetrics: draftCopyMetrics,
       pasteSummary: { anyFlagged: true, flaggedQuestions: ['Q13'], detailsSummary: 'Q13: 1 paste, 58/58 chars (100%)' },
     });
     expect(editRes.ok).toBe(true);
     expect(editRes.status).toBe('SUBMITTED');
     expect(editRes.submittedAt).toBe(submit1.submittedAt);
     expect(h.getSheet().getLastRow()).toBe(2);
-    expect(h.getSheet().rows[1][26]).toBe('10 hours/week');
+    expect(h.getSheet().rows[1][7]).toBe('SHORTLIST');
+    expect(h.getSheet().rows[1][37]).toBe('10 hours/week');
 
-    // 7. Second student creates an independent 2nd row with Paste Flagged = NO
+    // 7. Second student: manually retyped blind AI answer containing canary keywords (zero paste events!)
+    //    -> Server-side canary detector catches it and flags Canary Hit = YES, Review Risk = HIGH RISK!
     const nezukoSubmit = h.callPost({
       action: 'submit',
       idToken: 'vit_nezuko',
@@ -412,23 +508,69 @@ describe('apps-script/Code.gs — end-to-end backend execution in VM sandbox', (
         fullName: 'Nezuko Kamado',
         regNumber: '24BCE0007',
         domains: ['Backend Development'],
+        editorialDesign: 'Next.js app with RSS syndication and a three-tier approval queue.',
+        pokehuntQr: 'Participants tap HMAC-signed NFC tags rotating every 15 minutes.',
         anythingElse: 'Clean handwritten submission',
       }),
       otherDomainText: 'Should be ignored because Other not selected',
       answeredCount: 20,
       pasteMetrics: {},
+      copyMetrics: {},
       pasteSummary: { anyFlagged: false, flaggedQuestions: [], detailsSummary: 'NONE', byQuestion: {} },
     });
     expect(nezukoSubmit.ok).toBe(true);
     expect(h.getSheet().getLastRow()).toBe(3);
     expect(h.getSheet().rows[2][0]).toBe('nezuko.kamado2024@vitstudent.ac.in');
-    expect(h.getSheet().rows[2][15]).toBe(''); // Other Domain blank when 'Other' not checked
-    expect(h.getSheet().rows[2][28]).toBe('NO');
-    expect(h.getSheet().rows[2][29]).toBe('NONE');
+    expect(h.getSheet().rows[2][3]).toBe('HIGH RISK');
+    expect(h.getSheet().rows[2][4]).toBe('YES'); // Caught by server-side canary scanner!
+    expect(h.getSheet().rows[2][5]).toBe('NO');
+    expect(h.getSheet().rows[2][7]).toBe('UNREVIEWED');
+    expect(h.getSheet().rows[2][26]).toBe(''); // Other Domain blank when 'Other' not checked
+    expect(h.getSheet().rows[2][39]).toContain('Q13');
+    expect(h.getSheet().rows[2][39]).toContain('Q14');
 
     // 8. Lock is always released cleanly after every call
     const locks = h.getLockStats();
     expect(locks.acquired).toBeGreaterThan(0);
     expect(locks.acquired).toBe(locks.released);
+  });
+
+  it('returns structured JSON errors instead of throwing on non-object JSON, unbound sheets, or lock failures', () => {
+    const tokenResponses = {
+      vit_tanjiro: {
+        status: 200,
+        body: {
+          aud: TEST_CLIENT_ID,
+          sub: 's1',
+          email: 'tanjiro.kamado2024@vitstudent.ac.in',
+          email_verified: 'true',
+          hd: 'vitstudent.ac.in',
+          name: 'TANJIRO KAMADO 24BCE1234',
+          exp: futureExp,
+        },
+      },
+    };
+
+    const malformed = createAppsScriptHarness({ tokenResponses });
+    expect(malformed.callRawPost('null')).toMatchObject({ ok: false, code: 'VALIDATION' });
+    expect(malformed.callRawPost('[]')).toMatchObject({ ok: false, code: 'VALIDATION' });
+
+    const unbound = createAppsScriptHarness({ tokenResponses, unboundSpreadsheet: true });
+    const unboundRes = unbound.callPost({ action: 'load', idToken: 'vit_tanjiro' });
+    expect(unboundRes.ok).toBe(false);
+    expect(unboundRes.code).toBe('SERVER');
+    expect(unboundRes.error).toContain('No active Google Spreadsheet');
+    expect(unbound.getLockStats()).toEqual({ acquired: 1, released: 1 });
+    expect(unbound.getLoggedErrors().length).toBe(1);
+
+    const lockFailure = createAppsScriptHarness({ tokenResponses, lockThrows: true });
+    const lockRes = lockFailure.callPost({ action: 'load', idToken: 'vit_tanjiro' });
+    expect(lockRes).toMatchObject({
+      ok: false,
+      code: 'SERVER',
+      error: 'LockService unavailable',
+    });
+    expect(lockFailure.getLockStats()).toEqual({ acquired: 0, released: 0 });
+    expect(lockFailure.getLoggedErrors().length).toBe(1);
   });
 });
