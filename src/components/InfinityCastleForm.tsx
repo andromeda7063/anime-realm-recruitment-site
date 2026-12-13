@@ -739,6 +739,45 @@ function InfinityCastleForm({
       ? CASTLE_STOPS[activeStopIndex]
       : null;
 
+  // Press Enter on any question (or intro) to advance to the next stop.
+  // Shift+Enter inside a <textarea> still inserts a newline; focused buttons/links keep native Enter behavior.
+  useEffect(() => {
+    if (!visible || !activeStop || isInSectionJump || activeStop.kind === 'submit') return;
+    if (activeStop.index >= CASTLE_STOPS.length - 1) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLButtonElement || activeEl instanceof HTMLAnchorElement) {
+        return;
+      }
+      if (activeEl instanceof HTMLTextAreaElement && e.shiftKey) {
+        return;
+      }
+
+      e.preventDefault();
+      if (
+        activeEl instanceof HTMLInputElement &&
+        activeStop.kind === 'question' &&
+        activeStop.inputType !== 'checkboxes'
+      ) {
+        const cleaned = activeEl.value.trim();
+        const normalized = activeStop.id === 'regNumber' ? cleaned.toUpperCase() : cleaned;
+        if (normalized !== activeEl.value) {
+          userDirtyRef.current = true;
+          setAnswers((prev) => ({ ...prev, [activeStop.id]: normalized }));
+        }
+      }
+      onJumpToStop(activeStop.index + 1);
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [visible, activeStop, isInSectionJump, onJumpToStop]);
+
   // Document-level copy interception while viewing any protected subjective question.
   // Never intercepts selections inside <textarea> or <input> elements.
   useEffect(() => {
@@ -1369,9 +1408,6 @@ function InfinityCastleForm({
                               setFieldValue(activeStop.id, normalized);
                             }
                           }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') e.preventDefault();
-                          }}
                           placeholder={activeStop.placeholder}
                           aria-invalid={activeFieldError ? true : undefined}
                           className="castle-input-washi"
@@ -1735,9 +1771,6 @@ function InfinityCastleForm({
                         type={activeStop.inputType || 'text'}
                         value={activeAnswerStr}
                         onChange={(e) => setFieldValue(activeStop.id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') e.preventDefault();
-                        }}
                         placeholder={activeStop.placeholder}
                         className="castle-input-folio"
                       />
