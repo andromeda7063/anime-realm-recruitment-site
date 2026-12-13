@@ -54,8 +54,20 @@ import {
   type SyncPayloadData,
 } from '@/lib/appsScriptClient';
 
-const STORAGE_KEY_PREFIX = 'anime_realm_tech_recruitment_v2:';
+const STORAGE_KEY_PREFIX = 'anime_realm_tech_recruitment_v3:';
 const LEGACY_STORAGE_KEY = 'anime_realm_tech_recruitment_v1';
+
+function getBackendStorageScope(endpoint: string): string {
+  const trimmed = endpoint.trim();
+  if (!trimmed) return 'local';
+  const match = trimmed.match(/\/macros\/s\/([^/]+)/);
+  if (match && match[1]) return match[1].slice(0, 16);
+  let hash = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    hash = ((hash << 5) - hash + trimmed.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash).toString(36);
+}
 const INITIAL_CARD_CONTAINER_STYLE = {
   opacity: 0,
   pointerEvents: 'none' as const,
@@ -346,8 +358,9 @@ function InfinityCastleForm({
   const [copiedReceipt, setCopiedReceipt] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
 
-  const storageKey = `${STORAGE_KEY_PREFIX}${authUser.email.toLowerCase()}`;
-  const hasCloudEndpoint = !authUser.isDevOverride && Boolean(getAppsScriptEndpoint());
+  const cloudEndpoint = authUser.isDevOverride ? '' : getAppsScriptEndpoint();
+  const hasCloudEndpoint = Boolean(cloudEndpoint);
+  const storageKey = `${STORAGE_KEY_PREFIX}${getBackendStorageScope(cloudEndpoint)}:${authUser.email.toLowerCase()}`;
 
   const panelScrollRef = useRef<HTMLDivElement | null>(null);
   const hydratedRef = useRef(false);
@@ -492,9 +505,10 @@ function InfinityCastleForm({
     };
 
     try {
-      const raw =
-        window.localStorage.getItem(storageKey) ||
-        window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      const raw = hasCloudEndpoint
+        ? window.localStorage.getItem(storageKey)
+        : window.localStorage.getItem(storageKey) ||
+          window.localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
@@ -561,18 +575,28 @@ function InfinityCastleForm({
       const cloud = res.data;
       if (!cloud.found) {
         // Authoritative backend has no row for this account (e.g. new Google Sheet / cleared test row):
-        // clear any stale local submittedAt so the user isn't falsely shown as already submitted.
+        // if localStorage had a previously submitted draft, wipe it back to fresh VIT defaults.
         if (latestDraftRef.current.submittedAt) {
+          const freshAnswers = applyVitDefaultsIfEmpty({}, authUserRef.current);
+          const freshOpened = new Date().toISOString();
+          lastUpdatedAtRef.current = null;
+          setAnswers(freshAnswers);
+          setOtherDomainText('');
+          setPasteMetrics({});
+          setCopyMetrics({});
+          setFirstOpenedAt(freshOpened);
           setSubmittedAt(null);
-          latestDraftRef.current.submittedAt = null;
+          latestDraftRef.current = {
+            answers: freshAnswers,
+            otherDomainText: '',
+            pasteMetrics: {},
+            copyMetrics: {},
+            firstOpenedAt: freshOpened,
+            updatedAt: null,
+            submittedAt: null,
+          };
           try {
-            window.localStorage.setItem(
-              storageKey,
-              JSON.stringify({
-                ...latestDraftRef.current,
-                submittedAt: null,
-              } satisfies PersistedLocalDraft)
-            );
+            window.localStorage.removeItem(storageKey);
           } catch {
             // ignore
           }
