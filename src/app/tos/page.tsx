@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Terms of Service — Anime Realm Tech Team Recruitment',
@@ -84,15 +85,17 @@ export default function TermsOfServicePage() {
           <footer className="px-6 py-4 sm:px-8 bg-[#f2e2c4] border-t-[2.5px] border-[#2c221d] flex flex-wrap items-center justify-between gap-3 font-mono-tech text-xs font-bold uppercase tracking-[0.12em]">
             <Link
               href="/"
-              className="px-4 py-2 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] transition-colors"
+              className="px-4 py-2 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] transition-colors inline-flex items-center gap-1.5"
             >
-              ← BACK TO PORTAL
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+              BACK TO PORTAL
             </Link>
             <Link
               href="/privacy"
-              className="text-[#211613] underline underline-offset-4 hover:text-[#c93828]"
+              className="text-[#211613] underline underline-offset-4 hover:text-[#c93828] inline-flex items-center gap-1.5"
             >
-              PRIVACY POLICY →
+              PRIVACY POLICY
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
             </Link>
           </footer>
         </article>

@@ -13,6 +13,14 @@ import {
   type RefObject,
 } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  MoveRight,
+  Shuffle,
+} from 'lucide-react';
+import {
   CASTLE_SECTIONS,
   CASTLE_STOPS,
   DOMAIN_CODES,
@@ -233,9 +241,9 @@ const TrialSchematicStrip = memo(function TrialSchematicStrip({ variant }: { var
     return (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
         <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">WRITER</span>
-        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <MoveRight className="w-4 h-4 text-[#7ce6c8] shrink-0" strokeWidth={2.5} aria-hidden="true" />
         <span className="px-2 py-0.5 bg-[#f06834] text-[#fff8ec] font-bold">EDITOR REVIEW</span>
-        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <MoveRight className="w-4 h-4 text-[#7ce6c8] shrink-0" strokeWidth={2.5} aria-hidden="true" />
         <span className="px-2 py-0.5 bg-[#7ce6c8] text-[#08161a] font-bold">READER FEED</span>
       </div>
     );
@@ -244,9 +252,9 @@ const TrialSchematicStrip = memo(function TrialSchematicStrip({ variant }: { var
     return (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
         <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">[ QR SCAN ]</span>
-        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <MoveRight className="w-4 h-4 text-[#7ce6c8] shrink-0" strokeWidth={2.5} aria-hidden="true" />
         <span className="px-2 py-0.5 bg-[#f06834] text-[#fff8ec] font-bold">USER × POKÉMON LOCK</span>
-        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <MoveRight className="w-4 h-4 text-[#7ce6c8] shrink-0" strokeWidth={2.5} aria-hidden="true" />
         <span className="px-2 py-0.5 border border-[#a6ddff] text-[#a6ddff] font-bold">1× CLAIM</span>
       </div>
     );
@@ -255,9 +263,13 @@ const TrialSchematicStrip = memo(function TrialSchematicStrip({ variant }: { var
     return (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-2 bg-[#0b2026] border-2 border-[#7ce6c8]/50 font-mono-tech text-[10px] sm:text-[11px] uppercase tracking-[0.12em]">
         <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">DEV A</span>
-        <span className="text-[#f06834] font-bold">⤭ CONFLICT ⤬</span>
+        <span className="inline-flex items-center gap-1 text-[#f06834] font-bold">
+          <Shuffle className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+          CONFLICT
+          <Shuffle className="w-3.5 h-3.5 shrink-0 -scale-x-100" strokeWidth={2.5} aria-hidden="true" />
+        </span>
         <span className="px-2 py-0.5 bg-[#faf3e4] text-[#08161a] font-bold">DEV B</span>
-        <span className="text-[#7ce6c8] font-bold">──▶</span>
+        <MoveRight className="w-4 h-4 text-[#7ce6c8] shrink-0" strokeWidth={2.5} aria-hidden="true" />
         <span className="px-2 py-0.5 bg-[#7ce6c8] text-[#08161a] font-bold">CLEAN MERGE</span>
       </div>
     );
@@ -1156,9 +1168,10 @@ function InfinityCastleForm({
           type="button"
           onClick={onExitCastle}
           title="Ascend back to Sakura Street"
-          className="h-11 px-3 sm:px-3.5 bg-[#180b0d] text-[#fbf1dc] hover:bg-[#edb8c4] hover:text-[#211613] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer active:translate-y-0.5"
+          className="h-11 px-3 sm:px-3.5 bg-[#180b0d] text-[#fbf1dc] hover:bg-[#edb8c4] hover:text-[#211613] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
         >
-          SURFACE ↑
+          SURFACE
+          <ArrowUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
 
@@ -1188,9 +1201,6 @@ function InfinityCastleForm({
               {jumpTargetMeta.kanji}
             </span>
             <div className="flex flex-col leading-tight">
-              <span className="font-mono-tech text-[10px] font-bold tracking-[0.2em] text-[#8c3d28] uppercase">
-                {jumpTargetMeta.corridorName}
-              </span>
               <span className="font-display text-sm sm:text-base tracking-wide text-[#211613] uppercase">
                 {jumpTargetMeta.title}
               </span>
@@ -1205,8 +1215,9 @@ function InfinityCastleForm({
         style={{ opacity: castleProgress < 0.018 ? 1 : 0 }}
       >
         <div className="bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#d94832] px-4 py-1.5 rounded-full flex items-center gap-2">
-          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
-            SCROLL TO TRAVERSE THE CASTLE ↓
+          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap inline-flex items-center gap-1.5">
+            SCROLL TO TRAVERSE THE CASTLE
+            <ArrowDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
           </span>
         </div>
       </div>
@@ -1320,9 +1331,10 @@ function InfinityCastleForm({
                     <button
                       type="button"
                       onClick={() => onJumpToStop(activeStop.index + 1)}
-                      className="px-5 py-2 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#211613] font-display text-xs sm:text-sm uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer"
+                      className="px-5 py-2 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#211613] font-display text-xs sm:text-sm uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-2"
                     >
-                      START SECTION A →
+                      START SECTION A
+                      <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -1432,18 +1444,20 @@ function InfinityCastleForm({
                         <button
                           type="button"
                           onClick={() => onJumpToStop(activeStop.index - 1)}
-                          className="px-3 py-1.5 bg-[#fbf1dc] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                          className="px-3 py-1.5 bg-[#fbf1dc] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                         >
-                          ← PREV
+                          <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                          PREV
                         </button>
                         <button
                           type="button"
                           onClick={() => onJumpToStop(activeStop.index + 1)}
-                          className="px-4 py-1.5 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                          className="px-4 py-1.5 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-2 border-[#211613] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                         >
                           {activeStop.localIndex === activeStop.localCount - 1
-                            ? 'NEXT: SECTION B →'
-                            : 'NEXT →'}
+                            ? 'NEXT: SECTION B'
+                            : 'NEXT'}
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -1593,18 +1607,20 @@ function InfinityCastleForm({
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index - 1)}
-                        className="px-3 py-1.5 bg-[#faf4e8] hover:bg-[#181312] hover:text-[#faf4e8] text-[#181312] border-2 border-[#181312] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-3 py-1.5 bg-[#faf4e8] hover:bg-[#181312] hover:text-[#faf4e8] text-[#181312] border-2 border-[#181312] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
-                        ← PREV
+                        <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                        PREV
                       </button>
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index + 1)}
-                        className="px-4 py-1.5 bg-[#181312] hover:bg-[#c93828] text-[#faf4e8] border-2 border-[#181312] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-4 py-1.5 bg-[#181312] hover:bg-[#c93828] text-[#faf4e8] border-2 border-[#181312] shadow-[3px_3px_0px_#c93828] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
                         {activeStop.localIndex === activeStop.localCount - 1
-                          ? 'NEXT: SECTION C →'
-                          : 'NEXT →'}
+                          ? 'NEXT: SECTION C'
+                          : 'NEXT'}
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1684,18 +1700,20 @@ function InfinityCastleForm({
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index - 1)}
-                        className="px-3 py-1.5 bg-[#0d262e] hover:bg-[#173b46] text-[#e6fff7] border-2 border-[#7ce6c8]/60 font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-3 py-1.5 bg-[#0d262e] hover:bg-[#173b46] text-[#e6fff7] border-2 border-[#7ce6c8]/60 font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
-                        ← PREV
+                        <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                        PREV
                       </button>
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index + 1)}
-                        className="px-4 py-1.5 bg-[#f06834] hover:bg-[#ff7f4d] text-[#fff8ec] border-2 border-[#fff8ec] shadow-[3px_3px_0px_#38c49e] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-4 py-1.5 bg-[#f06834] hover:bg-[#ff7f4d] text-[#fff8ec] border-2 border-[#fff8ec] shadow-[3px_3px_0px_#38c49e] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
                         {activeStop.localIndex === activeStop.localCount - 1
-                          ? 'NEXT: SECTION D →'
-                          : 'NEXT CASE →'}
+                          ? 'NEXT: SECTION D'
+                          : 'NEXT CASE'}
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1786,18 +1804,20 @@ function InfinityCastleForm({
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index - 1)}
-                        className="px-3 py-1.5 bg-[#261a1d] hover:bg-[#382529] text-[#fbf1dc] border-2 border-[#e8c26b]/55 font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-3 py-1.5 bg-[#261a1d] hover:bg-[#382529] text-[#fbf1dc] border-2 border-[#e8c26b]/55 font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
-                        ← PREV
+                        <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                        PREV
                       </button>
                       <button
                         type="button"
                         onClick={() => onJumpToStop(activeStop.index + 1)}
-                        className="px-4 py-1.5 bg-[#edb8c4] hover:bg-[#f6ccd6] text-[#1b1214] border-2 border-[#fbf1dc] shadow-[3px_3px_0px_#e8c26b] font-bold transition-colors cursor-pointer active:translate-y-0.5"
+                        className="px-4 py-1.5 bg-[#edb8c4] hover:bg-[#f6ccd6] text-[#1b1214] border-2 border-[#fbf1dc] shadow-[3px_3px_0px_#e8c26b] font-bold transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
                       >
                         {activeStop.index === CASTLE_STOPS.length - 2
-                          ? 'ENTER COMPASS ARENA →'
-                          : 'NEXT →'}
+                          ? 'ENTER COMPASS ARENA'
+                          : 'NEXT'}
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1874,9 +1894,10 @@ function InfinityCastleForm({
                           <button
                             type="button"
                             onClick={onExitCastle}
-                            className="px-5 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[4px_4px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] cursor-pointer"
+                            className="px-5 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[4px_4px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] cursor-pointer inline-flex items-center justify-center gap-1.5"
                           >
-                            ASCEND TO SAKURA STREET ↑
+                            ASCEND TO SAKURA STREET
+                            <ArrowUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -2006,17 +2027,25 @@ function InfinityCastleForm({
                           <button
                             type="button"
                             onClick={() => onJumpToStop(activeStop.index - 1)}
-                            className="px-4 py-3 bg-[#fff9ec] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer"
+                            className="px-4 py-3 bg-[#fff9ec] hover:bg-[#211613] hover:text-[#fbf1dc] text-[#211613] border-2 border-[#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-1.5"
                           >
-                            ← PREV
+                            <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                            PREV
                           </button>
                           <button
                             type="button"
                             disabled={submitting}
                             onClick={handleSubmit}
-                            className="flex-1 px-6 py-3 bg-[#c93828] hover:bg-[#e0462e] disabled:opacity-60 text-[#fff8eb] border-[3px] border-[#211613] shadow-[5px_5px_0px_#211613] font-display text-base sm:text-lg uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer"
+                            className="flex-1 px-6 py-3 bg-[#c93828] hover:bg-[#e0462e] disabled:opacity-60 text-[#fff8eb] border-[3px] border-[#211613] shadow-[5px_5px_0px_#211613] font-display text-base sm:text-lg uppercase tracking-wider transition-transform active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-2"
                           >
-                            {submitting ? 'SEALING DOSSIER...' : 'STAMP & SUBMIT APPLICATION →'}
+                            {submitting ? (
+                              'SEALING DOSSIER...'
+                            ) : (
+                              <>
+                                STAMP &amp; SUBMIT APPLICATION
+                                <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                              </>
+                            )}
                           </button>
                         </div>
                       </div>

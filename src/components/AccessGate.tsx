@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import {
   ALLOWED_GOOGLE_DOMAIN,
   IS_DEV_MODE,
@@ -224,9 +225,10 @@ export default function AccessGate({
               <button
                 type="button"
                 onClick={onDismissPhoneNotice}
-                className="w-full px-5 py-3 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-[2.5px] border-[#2c221d] shadow-[4px_4px_0px_#c93828] font-display text-sm uppercase tracking-wider transition-colors active:translate-y-0.5 cursor-pointer"
+                className="w-full px-5 py-3 bg-[#211613] hover:bg-[#c93828] text-[#fbf1dc] border-[2.5px] border-[#2c221d] shadow-[4px_4px_0px_#c93828] font-display text-sm uppercase tracking-wider transition-colors active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-2"
               >
-                CONTINUE ANYWAY →
+                CONTINUE ANYWAY
+                <ArrowRight className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -338,9 +340,10 @@ export default function AccessGate({
                   <button
                     type="button"
                     onClick={() => onAuthenticated(createDevOverrideUser())}
-                    className="w-full px-4 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer"
+                    className="w-full px-4 py-2.5 bg-[#c93828] hover:bg-[#e0462e] text-[#fff8eb] border-2 border-[#211613] shadow-[3px_3px_0px_#211613] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-2"
                   >
-                    DEV OVERRIDE: OPEN FULL QUESTIONNAIRE →
+                    DEV OVERRIDE: OPEN FULL QUESTIONNAIRE
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                   </button>
                 </div>
               )}
@@ -365,9 +368,10 @@ export default function AccessGate({
                     <button
                       type="button"
                       onClick={onChooseExplore}
-                      className="w-full px-4 py-2.5 bg-[#fff9ec] hover:bg-[#edb8c4]/55 text-[#2c221d] border-2 border-[#2c221d] shadow-[3px_3px_0px_#2c221d] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer"
+                      className="w-full px-4 py-2.5 bg-[#fff9ec] hover:bg-[#edb8c4]/55 text-[#2c221d] border-2 border-[#2c221d] shadow-[3px_3px_0px_#2c221d] font-mono-tech text-xs font-bold uppercase tracking-[0.14em] transition-colors active:translate-y-0.5 cursor-pointer inline-flex items-center justify-center gap-2"
                     >
-                      EXPLORE SITE WITHOUT SIGNING IN →
+                      EXPLORE SITE WITHOUT SIGNING IN
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                     </button>
                   )}
 

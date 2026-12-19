@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import * as THREE from 'three';
 import {
   initSakuraScene,
@@ -773,8 +774,9 @@ export default function SakuraStreetLander() {
             style={{ opacity: showScrollPrompt && sceneReady ? 1 : 0 }}
           >
             <div className="manga-tag px-4 py-1.5 rounded-full flex items-center gap-2">
-              <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
-                SCROLL TO WALK ↓
+              <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap inline-flex items-center gap-1.5">
+                SCROLL TO WALK
+                <ArrowDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
               </span>
             </div>
           </div>
@@ -783,9 +785,10 @@ export default function SakuraStreetLander() {
             type="button"
             onClick={scrollToTop}
             style={{ opacity: showBackToTop ? 1 : 0, pointerEvents: showBackToTop ? 'auto' : 'none' }}
-            className="fixed bottom-5 right-5 z-30 manga-tag px-4 py-2 rounded-full font-mono-tech text-[11px] font-bold tracking-[0.15em] uppercase whitespace-nowrap hover:bg-[var(--pink)] hover:text-[#27292e] transition-all duration-300 cursor-pointer"
+            className="fixed bottom-5 right-5 z-30 manga-tag px-4 py-2 rounded-full font-mono-tech text-[11px] font-bold tracking-[0.15em] uppercase whitespace-nowrap hover:bg-[var(--pink)] hover:text-[#27292e] transition-all duration-300 cursor-pointer inline-flex items-center gap-1.5"
           >
-            BACK TO TOP ↑
+            BACK TO TOP
+            <ArrowUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
           </button>
         </>
       )}

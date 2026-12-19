@@ -9,7 +9,6 @@ export interface CastleSectionMeta {
   verticalJp: string;
   title: string;
   shortTitle: string;
-  corridorName: string;
   subtitle: string;
   accentHex: string;
   motifLabel: string;
@@ -57,7 +56,6 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     verticalJp: '無限城・鳴女ノ門',
     title: 'Infinity Castle Entrance',
     shortTitle: 'Entrance',
-    corridorName: 'NAKIME’S BIWA GATE',
     subtitle: 'Anime Realm - Technical Team Recruitment',
     accentHex: '#d94832',
     motifLabel: 'ENTRY DOSSIER',
@@ -69,7 +67,6 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     verticalJp: '鬼殺隊・鎹鴉ノ間',
     title: 'Personal Information',
     shortTitle: 'Personal',
-    corridorName: 'KASUGAI CROW BRIDGE',
     subtitle: 'Basic details, contact info & profiles',
     accentHex: '#c93b2b',
     motifLabel: 'WASHI REGISTRY',
@@ -81,7 +78,6 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     verticalJp: '産屋敷・無限城図',
     title: 'Technical Background',
     shortTitle: 'Technical',
-    corridorName: 'KIRIYA’S CASTLE MAP',
     subtitle: 'Domains, tech stack & past projects',
     accentHex: '#221c1a',
     motifLabel: 'SKETCH MAP',
@@ -93,7 +89,6 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     verticalJp: '血鬼術・蓮葉氷',
     title: 'Practical Problem-Solving',
     shortTitle: 'Problem-Solving',
-    corridorName: 'DOMA’S LOTUS POND SANCTUARY',
     subtitle: 'Architecture design, edge cases & teamwork',
     accentHex: '#2ca889',
     motifLabel: 'LOTUS TEMPLE',
@@ -105,7 +100,6 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     verticalJp: '柱稽古・全集中',
     title: 'Learning and Collaboration',
     shortTitle: 'Collaboration',
-    corridorName: 'UPPER KIZUKI CHAMBER',
     subtitle: 'How you learn, debug & collaborate',
     accentHex: '#e8b95a',
     motifLabel: 'BYOBU FOLIO',
@@ -115,9 +109,8 @@ export const CASTLE_SECTIONS: Record<CastleSectionId, CastleSectionMeta> = {
     code: 'FINAL CHAMBER',
     kanji: '羅',
     verticalJp: '破壊殺・羅針舞台',
-    title: 'Seal & Submit Application',
+    title: 'Submit Application',
     shortTitle: 'Submit',
-    corridorName: 'AKAZA’S COMPASS ARENA',
     subtitle: 'Review your answers & submit your application',
     accentHex: '#46a8e8',
     motifLabel: 'COMPASS ARENA',

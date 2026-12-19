@@ -1,6 +1,7 @@
 'use client';
 
 import { memo } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { type CastleSectionId } from '@/lib/questionnaireData';
 
 interface InfinityCastleExploreHudProps {
@@ -38,9 +39,10 @@ function InfinityCastleExploreHud({
           type="button"
           onClick={onExitCastle}
           title="Ascend back to Sakura Street"
-          className="h-11 px-3 sm:px-3.5 bg-[#180b0d] text-[#fbf1dc] hover:bg-[#edb8c4] hover:text-[#211613] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer active:translate-y-0.5"
+          className="h-11 px-3 sm:px-3.5 bg-[#180b0d] text-[#fbf1dc] hover:bg-[#edb8c4] hover:text-[#211613] border-[2.5px] border-[#fbf1dc] shadow-[4px_4px_0px_#060204] font-mono-tech text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer active:translate-y-0.5 inline-flex items-center justify-center gap-1.5"
         >
-          SURFACE ↑
+          SURFACE
+          <ArrowUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
         </button>
       </div>
 
@@ -50,8 +52,9 @@ function InfinityCastleExploreHud({
         style={{ opacity: castleProgress < 0.018 ? 1 : 0 }}
       >
         <div className="bg-[#fbf1dc] text-[#211613] border-[2.5px] border-[#211613] shadow-[4px_4px_0px_#d94832] px-4 py-1.5 rounded-full flex items-center gap-2">
-          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
-            SCROLL TO EXPLORE THE CASTLE ↓
+          <span className="font-mono-tech text-[11px] font-bold tracking-[0.18em] uppercase whitespace-nowrap inline-flex items-center gap-1.5">
+            SCROLL TO EXPLORE THE CASTLE
+            <ArrowDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
           </span>
         </div>
       </div>
